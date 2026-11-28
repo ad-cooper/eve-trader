@@ -32,10 +32,6 @@
     "quantity": 3
   },
   {
-    "type_id": 47258,
-    "quantity": 1
-  },
-  {
     "type_id": 20210,
     "quantity": 4
   },
@@ -56,6 +52,10 @@
     "quantity": 3
   },
   {
+    "type_id": 3450,
+    "quantity": 4
+  },
+  {
     "type_id": 21626,
     "quantity": 25
   },
@@ -64,8 +64,8 @@
     "quantity": 6
   },
   {
-    "type_id": 3450,
-    "quantity": 4
+    "type_id": 19149,
+    "quantity": 14
   },
   {
     "type_id": 49712,
@@ -112,6 +112,10 @@
     "quantity": 3
   },
   {
+    "type_id": 13976,
+    "quantity": 22
+  },
+  {
     "type_id": 3348,
     "quantity": 3
   },
@@ -156,6 +160,10 @@
     "quantity": 3
   },
   {
+    "type_id": 97957,
+    "quantity": 3
+  },
+  {
     "type_id": 40520,
     "quantity": 1
   },
@@ -170,10 +178,6 @@
   {
     "type_id": 73369,
     "quantity": 1
-  },
-  {
-    "type_id": 28750,
-    "quantity": 4
   },
   {
     "type_id": 53383,
@@ -360,6 +364,10 @@
     "quantity": 3
   },
   {
+    "type_id": 3452,
+    "quantity": 1
+  },
+  {
     "type_id": 37892,
     "quantity": 2
   },
@@ -392,8 +400,8 @@
     "quantity": 6
   },
   {
-    "type_id": 3452,
-    "quantity": 1
+    "type_id": 47297,
+    "quantity": 2
   },
   {
     "type_id": 53512,
@@ -432,10 +440,6 @@
     "quantity": 1
   },
   {
-    "type_id": 33949,
-    "quantity": 1
-  },
-  {
     "type_id": 35795,
     "quantity": 1
   },
@@ -454,10 +458,6 @@
   {
     "type_id": 60434,
     "quantity": 1
-  },
-  {
-    "type_id": 48430,
-    "quantity": 7
   },
   {
     "type_id": 52292,
@@ -492,10 +492,6 @@
     "quantity": 9
   },
   {
-    "type_id": 19149,
-    "quantity": 26
-  },
-  {
     "type_id": 25373,
     "quantity": 298
   },
@@ -510,10 +506,6 @@
   {
     "type_id": 56636,
     "quantity": 1
-  },
-  {
-    "type_id": 13945,
-    "quantity": 14
   },
   {
     "type_id": 25604,
@@ -578,6 +570,10 @@
   {
     "type_id": 96803,
     "quantity": 3
+  },
+  {
+    "type_id": 57444,
+    "quantity": 5
   },
   {
     "type_id": 25590,
@@ -1205,7 +1201,7 @@
   },
   {
     "type_id": 14172,
-    "quantity": 19
+    "quantity": 27
   },
   {
     "type_id": 3416,
@@ -1232,16 +1228,12 @@
     "quantity": 1
   },
   {
-    "type_id": 14104,
-    "quantity": 3
-  },
-  {
     "type_id": 83679,
     "quantity": 1
   },
   {
-    "type_id": 18979,
-    "quantity": 4
+    "type_id": 14104,
+    "quantity": 3
   },
   {
     "type_id": 88628,
@@ -1296,1094 +1288,6 @@
     "quantity": 2
   },
   {
-    "type_id": 53221,
-    "quantity": 1
-  },
-  {
-    "type_id": 55600,
-    "quantity": 1
-  },
-  {
-    "type_id": 18879,
-    "quantity": 5
-  },
-  {
-    "type_id": 3323,
-    "quantity": 5
-  },
-  {
-    "type_id": 3315,
-    "quantity": 1
-  },
-  {
-    "type_id": 32289,
-    "quantity": 1
-  },
-  {
-    "type_id": 47649,
-    "quantity": 3
-  },
-  {
-    "type_id": 85781,
-    "quantity": 1
-  },
-  {
-    "type_id": 27387,
-    "quantity": 4000
-  },
-  {
-    "type_id": 3406,
-    "quantity": 4
-  },
-  {
-    "type_id": 32918,
-    "quantity": 5
-  },
-  {
-    "type_id": 83639,
-    "quantity": 82
-  },
-  {
-    "type_id": 79731,
-    "quantity": 1
-  },
-  {
-    "type_id": 45591,
-    "quantity": 3
-  },
-  {
-    "type_id": 16069,
-    "quantity": 1
-  },
-  {
-    "type_id": 34428,
-    "quantity": 3
-  },
-  {
-    "type_id": 89266,
-    "quantity": 2
-  },
-  {
-    "type_id": 84167,
-    "quantity": 1
-  },
-  {
-    "type_id": 33973,
-    "quantity": 1
-  },
-  {
-    "type_id": 24495,
-    "quantity": 2000
-  },
-  {
-    "type_id": 12366,
-    "quantity": 4
-  },
-  {
-    "type_id": 46967,
-    "quantity": 1
-  },
-  {
-    "type_id": 27186,
-    "quantity": 1
-  },
-  {
-    "type_id": 40520,
-    "quantity": 1
-  },
-  {
-    "type_id": 54830,
-    "quantity": 3
-  },
-  {
-    "type_id": 96832,
-    "quantity": 6
-  },
-  {
-    "type_id": 26257,
-    "quantity": 1
-  },
-  {
-    "type_id": 91403,
-    "quantity": 1
-  },
-  {
-    "type_id": 98307,
-    "quantity": 3
-  },
-  {
-    "type_id": 3428,
-    "quantity": 1
-  },
-  {
-    "type_id": 53498,
-    "quantity": 2
-  },
-  {
-    "type_id": 83283,
-    "quantity": 3
-  },
-  {
-    "type_id": 3303,
-    "quantity": 4
-  },
-  {
-    "type_id": 33023,
-    "quantity": 1
-  },
-  {
-    "type_id": 84348,
-    "quantity": 1
-  },
-  {
-    "type_id": 40520,
-    "quantity": 1
-  },
-  {
-    "type_id": 91986,
-    "quantity": 1
-  },
-  {
-    "type_id": 17795,
-    "quantity": 3
-  },
-  {
-    "type_id": 17815,
-    "quantity": 1
-  },
-  {
-    "type_id": 83068,
-    "quantity": 1
-  },
-  {
-    "type_id": 33064,
-    "quantity": 2
-  },
-  {
-    "type_id": 34427,
-    "quantity": 3
-  },
-  {
-    "type_id": 93363,
-    "quantity": 14
-  },
-  {
-    "type_id": 47875,
-    "quantity": 7
-  },
-  {
-    "type_id": 40520,
-    "quantity": 1
-  },
-  {
-    "type_id": 12215,
-    "quantity": 6
-  },
-  {
-    "type_id": 3305,
-    "quantity": 4
-  },
-  {
-    "type_id": 3446,
-    "quantity": 1
-  },
-  {
-    "type_id": 82379,
-    "quantity": 2
-  },
-  {
-    "type_id": 79742,
-    "quantity": 1
-  },
-  {
-    "type_id": 23925,
-    "quantity": 1
-  },
-  {
-    "type_id": 21469,
-    "quantity": 80
-  },
-  {
-    "type_id": 78776,
-    "quantity": 1
-  },
-  {
-    "type_id": 21625,
-    "quantity": 22
-  },
-  {
-    "type_id": 27413,
-    "quantity": 2000
-  },
-  {
-    "type_id": 91399,
-    "quantity": 3
-  },
-  {
-    "type_id": 46934,
-    "quantity": 1
-  },
-  {
-    "type_id": 94131,
-    "quantity": 15
-  },
-  {
-    "type_id": 40520,
-    "quantity": 1
-  },
-  {
-    "type_id": 3426,
-    "quantity": 3
-  },
-  {
-    "type_id": 3311,
-    "quantity": 2
-  },
-  {
-    "type_id": 44198,
-    "quantity": 3
-  },
-  {
-    "type_id": 13856,
-    "quantity": 2000
-  },
-  {
-    "type_id": 2613,
-    "quantity": 2000
-  },
-  {
-    "type_id": 87319,
-    "quantity": 9
-  },
-  {
-    "type_id": 20164,
-    "quantity": 8
-  },
-  {
-    "type_id": 78777,
-    "quantity": 1
-  },
-  {
-    "type_id": 24497,
-    "quantity": 5000
-  },
-  {
-    "type_id": 16281,
-    "quantity": 1
-  },
-  {
-    "type_id": 84165,
-    "quantity": 1
-  },
-  {
-    "type_id": 20494,
-    "quantity": 4
-  },
-  {
-    "type_id": 49746,
-    "quantity": 18
-  },
-  {
-    "type_id": 49709,
-    "quantity": 3
-  },
-  {
-    "type_id": 81350,
-    "quantity": 1456
-  },
-  {
-    "type_id": 3380,
-    "quantity": 3
-  },
-  {
-    "type_id": 53217,
-    "quantity": 1
-  },
-  {
-    "type_id": 89706,
-    "quantity": 10
-  },
-  {
-    "type_id": 2048,
-    "quantity": 1
-  },
-  {
-    "type_id": 23705,
-    "quantity": 4
-  },
-  {
-    "type_id": 13925,
-    "quantity": 4
-  },
-  {
-    "type_id": 21071,
-    "quantity": 4
-  },
-  {
-    "type_id": 55586,
-    "quantity": 1
-  },
-  {
-    "type_id": 46860,
-    "quantity": 1
-  },
-  {
-    "type_id": 3777,
-    "quantity": 12
-  },
-  {
-    "type_id": 60672,
-    "quantity": 1
-  },
-  {
-    "type_id": 83679,
-    "quantity": 1
-  },
-  {
-    "type_id": 3332,
-    "quantity": 2
-  },
-  {
-    "type_id": 53508,
-    "quantity": 2
-  },
-  {
-    "type_id": 25719,
-    "quantity": 3
-  },
-  {
-    "type_id": 3388,
-    "quantity": 3
-  },
-  {
-    "type_id": 91204,
-    "quantity": 3
-  },
-  {
-    "type_id": 40361,
-    "quantity": 2
-  },
-  {
-    "type_id": 3322,
-    "quantity": 2
-  },
-  {
-    "type_id": 47647,
-    "quantity": 3
-  },
-  {
-    "type_id": 47302,
-    "quantity": 300
-  },
-  {
-    "type_id": 53489,
-    "quantity": 2
-  },
-  {
-    "type_id": 3330,
-    "quantity": 4
-  },
-  {
-    "type_id": 91133,
-    "quantity": 9
-  },
-  {
-    "type_id": 96843,
-    "quantity": 7
-  },
-  {
-    "type_id": 3451,
-    "quantity": 5
-  },
-  {
-    "type_id": 20312,
-    "quantity": 2
-  },
-  {
-    "type_id": 24030,
-    "quantity": 13
-  },
-  {
-    "type_id": 28260,
-    "quantity": 74
-  },
-  {
-    "type_id": 90117,
-    "quantity": 3
-  },
-  {
-    "type_id": 44147,
-    "quantity": 1
-  },
-  {
-    "type_id": 19231,
-    "quantity": 8
-  },
-  {
-    "type_id": 60239,
-    "quantity": 1
-  },
-  {
-    "type_id": 90705,
-    "quantity": 5
-  },
-  {
-    "type_id": 84173,
-    "quantity": 1
-  },
-  {
-    "type_id": 40520,
-    "quantity": 1
-  },
-  {
-    "type_id": 40520,
-    "quantity": 1
-  },
-  {
-    "type_id": 33039,
-    "quantity": 1
-  },
-  {
-    "type_id": 3844,
-    "quantity": 1
-  },
-  {
-    "type_id": 2406,
-    "quantity": 3
-  },
-  {
-    "type_id": 53490,
-    "quantity": 2
-  },
-  {
-    "type_id": 40520,
-    "quantity": 1
-  },
-  {
-    "type_id": 30549,
-    "quantity": 1
-  },
-  {
-    "type_id": 213,
-    "quantity": 943
-  },
-  {
-    "type_id": 90597,
-    "quantity": 9
-  },
-  {
-    "type_id": 53461,
-    "quantity": 800
-  },
-  {
-    "type_id": 57074,
-    "quantity": 1
-  },
-  {
-    "type_id": 63780,
-    "quantity": 1
-  },
-  {
-    "type_id": 73408,
-    "quantity": 500
-  },
-  {
-    "type_id": 89261,
-    "quantity": 15
-  },
-  {
-    "type_id": 42205,
-    "quantity": 1
-  },
-  {
-    "type_id": 37886,
-    "quantity": 2
-  },
-  {
-    "type_id": 56787,
-    "quantity": 2
-  },
-  {
-    "type_id": 91395,
-    "quantity": 2
-  },
-  {
-    "type_id": 92375,
-    "quantity": 17
-  },
-  {
-    "type_id": 21664,
-    "quantity": 5
-  },
-  {
-    "type_id": 34425,
-    "quantity": 3
-  },
-  {
-    "type_id": 44265,
-    "quantity": 600
-  },
-  {
-    "type_id": 55528,
-    "quantity": 1
-  },
-  {
-    "type_id": 80240,
-    "quantity": 3
-  },
-  {
-    "type_id": 96542,
-    "quantity": 5
-  },
-  {
-    "type_id": 33571,
-    "quantity": 1400
-  },
-  {
-    "type_id": 53488,
-    "quantity": 3
-  },
-  {
-    "type_id": 90610,
-    "quantity": 9
-  },
-  {
-    "type_id": 47009,
-    "quantity": 1
-  },
-  {
-    "type_id": 40520,
-    "quantity": 1
-  },
-  {
-    "type_id": 40520,
-    "quantity": 1
-  },
-  {
-    "type_id": 23930,
-    "quantity": 2
-  },
-  {
-    "type_id": 30975,
-    "quantity": 2
-  },
-  {
-    "type_id": 17894,
-    "quantity": 11
-  },
-  {
-    "type_id": 89937,
-    "quantity": 9
-  },
-  {
-    "type_id": 44267,
-    "quantity": 400
-  },
-  {
-    "type_id": 89943,
-    "quantity": 9
-  },
-  {
-    "type_id": 3419,
-    "quantity": 2
-  },
-  {
-    "type_id": 63782,
-    "quantity": 2
-  },
-  {
-    "type_id": 74387,
-    "quantity": 5
-  },
-  {
-    "type_id": 3356,
-    "quantity": 6
-  },
-  {
-    "type_id": 34726,
-    "quantity": 3
-  },
-  {
-    "type_id": 40520,
-    "quantity": 4
-  },
-  {
-    "type_id": 3412,
-    "quantity": 2
-  },
-  {
-    "type_id": 88133,
-    "quantity": 14
-  },
-  {
-    "type_id": 78357,
-    "quantity": 6
-  },
-  {
-    "type_id": 33394,
-    "quantity": 10
-  },
-  {
-    "type_id": 49705,
-    "quantity": 1
-  },
-  {
-    "type_id": 53491,
-    "quantity": 2
-  },
-  {
-    "type_id": 35794,
-    "quantity": 1
-  },
-  {
-    "type_id": 27381,
-    "quantity": 2000
-  },
-  {
-    "type_id": 34777,
-    "quantity": 3
-  },
-  {
-    "type_id": 17470,
-    "quantity": 1870
-  },
-  {
-    "type_id": 21616,
-    "quantity": 18
-  },
-  {
-    "type_id": 3335,
-    "quantity": 3
-  },
-  {
-    "type_id": 3443,
-    "quantity": 2
-  },
-  {
-    "type_id": 41408,
-    "quantity": 1
-  },
-  {
-    "type_id": 34393,
-    "quantity": 3
-  },
-  {
-    "type_id": 22111,
-    "quantity": 32
-  },
-  {
-    "type_id": 26261,
-    "quantity": 1
-  },
-  {
-    "type_id": 33058,
-    "quantity": 2
-  },
-  {
-    "type_id": 95398,
-    "quantity": 6
-  },
-  {
-    "type_id": 24247,
-    "quantity": 78
-  },
-  {
-    "type_id": 33040,
-    "quantity": 2
-  },
-  {
-    "type_id": 98314,
-    "quantity": 3
-  },
-  {
-    "type_id": 22761,
-    "quantity": 2
-  },
-  {
-    "type_id": 19759,
-    "quantity": 1
-  },
-  {
-    "type_id": 3449,
-    "quantity": 8
-  },
-  {
-    "type_id": 2403,
-    "quantity": 2
-  },
-  {
-    "type_id": 3385,
-    "quantity": 2
-  },
-  {
-    "type_id": 89935,
-    "quantity": 39
-  },
-  {
-    "type_id": 90118,
-    "quantity": 8
-  },
-  {
-    "type_id": 91156,
-    "quantity": 9
-  },
-  {
-    "type_id": 92591,
-    "quantity": 10
-  },
-  {
-    "type_id": 3342,
-    "quantity": 4
-  },
-  {
-    "type_id": 3416,
-    "quantity": 2
-  },
-  {
-    "type_id": 3341,
-    "quantity": 3
-  },
-  {
-    "type_id": 16056,
-    "quantity": 2
-  },
-  {
-    "type_id": 211,
-    "quantity": 1000
-  },
-  {
-    "type_id": 3318,
-    "quantity": 6
-  },
-  {
-    "type_id": 52286,
-    "quantity": 3
-  },
-  {
-    "type_id": 93361,
-    "quantity": 14
-  },
-  {
-    "type_id": 25600,
-    "quantity": 6
-  },
-  {
-    "type_id": 3340,
-    "quantity": 2
-  },
-  {
-    "type_id": 37888,
-    "quantity": 2
-  },
-  {
-    "type_id": 85178,
-    "quantity": 33
-  },
-  {
-    "type_id": 55529,
-    "quantity": 1
-  },
-  {
-    "type_id": 89507,
-    "quantity": 5
-  },
-  {
-    "type_id": 28801,
-    "quantity": 1
-  },
-  {
-    "type_id": 3319,
-    "quantity": 1
-  },
-  {
-    "type_id": 34778,
-    "quantity": 3
-  },
-  {
-    "type_id": 45584,
-    "quantity": 1
-  },
-  {
-    "type_id": 83266,
-    "quantity": 3
-  },
-  {
-    "type_id": 90469,
-    "quantity": 10
-  },
-  {
-    "type_id": 37887,
-    "quantity": 2
-  },
-  {
-    "type_id": 49794,
-    "quantity": 2
-  },
-  {
-    "type_id": 53509,
-    "quantity": 2
-  },
-  {
-    "type_id": 40520,
-    "quantity": 1
-  },
-  {
-    "type_id": 26258,
-    "quantity": 3
-  },
-  {
-    "type_id": 2299,
-    "quantity": 1
-  },
-  {
-    "type_id": 25599,
-    "quantity": 18
-  },
-  {
-    "type_id": 3358,
-    "quantity": 4
-  },
-  {
-    "type_id": 3808,
-    "quantity": 10
-  },
-  {
-    "type_id": 52295,
-    "quantity": 3
-  },
-  {
-    "type_id": 28811,
-    "quantity": 5
-  },
-  {
-    "type_id": 24486,
-    "quantity": 2000
-  },
-  {
-    "type_id": 3427,
-    "quantity": 1
-  },
-  {
-    "type_id": 3419,
-    "quantity": 4
-  },
-  {
-    "type_id": 60951,
-    "quantity": 1
-  },
-  {
-    "type_id": 57444,
-    "quantity": 4
-  },
-  {
-    "type_id": 42794,
-    "quantity": 1
-  },
-  {
-    "type_id": 46946,
-    "quantity": 1
-  },
-  {
-    "type_id": 98316,
-    "quantity": 3
-  },
-  {
-    "type_id": 84172,
-    "quantity": 1
-  },
-  {
-    "type_id": 13965,
-    "quantity": 10
-  },
-  {
-    "type_id": 53486,
-    "quantity": 3
-  },
-  {
-    "type_id": 89265,
-    "quantity": 3
-  },
-  {
-    "type_id": 46910,
-    "quantity": 1
-  },
-  {
-    "type_id": 27902,
-    "quantity": 3
-  },
-  {
-    "type_id": 3395,
-    "quantity": 3
-  },
-  {
-    "type_id": 47651,
-    "quantity": 3
-  },
-  {
-    "type_id": 46938,
-    "quantity": 1
-  },
-  {
-    "type_id": 17470,
-    "quantity": 2147
-  },
-  {
-    "type_id": 93908,
-    "quantity": 2
-  },
-  {
-    "type_id": 26257,
-    "quantity": 4
-  },
-  {
-    "type_id": 3412,
-    "quantity": 1
-  },
-  {
-    "type_id": 60575,
-    "quantity": 5
-  },
-  {
-    "type_id": 60673,
-    "quantity": 1
-  },
-  {
-    "type_id": 47029,
-    "quantity": 1
-  },
-  {
-    "type_id": 90564,
-    "quantity": 15
-  },
-  {
-    "type_id": 55745,
-    "quantity": 3
-  },
-  {
-    "type_id": 20212,
-    "quantity": 1
-  },
-  {
-    "type_id": 33019,
-    "quantity": 1
-  },
-  {
-    "type_id": 19921,
-    "quantity": 1
-  },
-  {
-    "type_id": 22806,
-    "quantity": 3
-  },
-  {
-    "type_id": 91117,
-    "quantity": 9
-  },
-  {
-    "type_id": 85145,
-    "quantity": 1
-  },
-  {
-    "type_id": 3349,
-    "quantity": 3
-  },
-  {
-    "type_id": 17624,
-    "quantity": 10
-  },
-  {
-    "type_id": 83282,
-    "quantity": 3
-  },
-  {
-    "type_id": 40520,
-    "quantity": 1
-  },
-  {
-    "type_id": 44162,
-    "quantity": 1
-  },
-  {
-    "type_id": 88472,
-    "quantity": 12
-  },
-  {
-    "type_id": 53379,
-    "quantity": 1
-  },
-  {
-    "type_id": 44270,
-    "quantity": 100
-  },
-  {
-    "type_id": 40520,
-    "quantity": 1
-  },
-  {
-    "type_id": 33856,
-    "quantity": 1
-  },
-  {
-    "type_id": 16272,
-    "quantity": 27395
-  },
-  {
-    "type_id": 53506,
-    "quantity": 3
-  },
-  {
-    "type_id": 54948,
-    "quantity": 2
-  },
-  {
-    "type_id": 46917,
-    "quantity": 1
-  },
-  {
-    "type_id": 3444,
-    "quantity": 5
-  },
-  {
-    "type_id": 21665,
-    "quantity": 2
-  },
-  {
-    "type_id": 37889,
-    "quantity": 2
-  },
-  {
-    "type_id": 47190,
-    "quantity": 3
-  },
-  {
-    "type_id": 52291,
-    "quantity": 3
-  },
-  {
-    "type_id": 78766,
-    "quantity": 1
-  },
-  {
-    "type_id": 12441,
-    "quantity": 3
-  },
-  {
-    "type_id": 16281,
-    "quantity": 2
-  },
-  {
-    "type_id": 92541,
-    "quantity": 1
-  },
-  {
-    "type_id": 95463,
-    "quantity": 2
-  },
-  {
-    "type_id": 40520,
-    "quantity": 1
-  },
-  {
     "type_id": 23932,
     "quantity": 1
   },
@@ -2392,8 +1296,20 @@
     "quantity": 1
   },
   {
+    "type_id": 20164,
+    "quantity": 8
+  },
+  {
     "type_id": 3735,
     "quantity": 1
+  },
+  {
+    "type_id": 2403,
+    "quantity": 2
+  },
+  {
+    "type_id": 2406,
+    "quantity": 3
   },
   {
     "type_id": 2495,
@@ -2428,6 +1344,10 @@
     "quantity": 2
   },
   {
+    "type_id": 3808,
+    "quantity": 10
+  },
+  {
     "type_id": 17623,
     "quantity": 3
   },
@@ -2440,12 +1360,24 @@
     "quantity": 4
   },
   {
+    "type_id": 3406,
+    "quantity": 4
+  },
+  {
     "type_id": 24357,
     "quantity": 1
   },
   {
     "type_id": 17940,
     "quantity": 1
+  },
+  {
+    "type_id": 24247,
+    "quantity": 78
+  },
+  {
+    "type_id": 25719,
+    "quantity": 3
   },
   {
     "type_id": 3447,
@@ -2460,12 +1392,40 @@
     "quantity": 1
   },
   {
+    "type_id": 12215,
+    "quantity": 6
+  },
+  {
+    "type_id": 23925,
+    "quantity": 1
+  },
+  {
     "type_id": 25863,
     "quantity": 3
   },
   {
     "type_id": 20477,
     "quantity": 50
+  },
+  {
+    "type_id": 23930,
+    "quantity": 2
+  },
+  {
+    "type_id": 21625,
+    "quantity": 22
+  },
+  {
+    "type_id": 21616,
+    "quantity": 18
+  },
+  {
+    "type_id": 21665,
+    "quantity": 2
+  },
+  {
+    "type_id": 21664,
+    "quantity": 5
   },
   {
     "type_id": 20476,
@@ -2478,6 +1438,10 @@
   {
     "type_id": 18655,
     "quantity": 5
+  },
+  {
+    "type_id": 24030,
+    "quantity": 13
   },
   {
     "type_id": 24736,
@@ -2496,8 +1460,16 @@
     "quantity": 1
   },
   {
+    "type_id": 16281,
+    "quantity": 1
+  },
+  {
     "type_id": 3456,
     "quantity": 1
+  },
+  {
+    "type_id": 22761,
+    "quantity": 2
   },
   {
     "type_id": 23566,
@@ -2516,12 +1488,32 @@
     "quantity": 1
   },
   {
+    "type_id": 17624,
+    "quantity": 10
+  },
+  {
+    "type_id": 28260,
+    "quantity": 74
+  },
+  {
+    "type_id": 3323,
+    "quantity": 5
+  },
+  {
     "type_id": 270,
     "quantity": 1
   },
   {
+    "type_id": 21469,
+    "quantity": 80
+  },
+  {
     "type_id": 21461,
     "quantity": 9
+  },
+  {
+    "type_id": 12366,
+    "quantity": 4
   },
   {
     "type_id": 12367,
@@ -2532,6 +1524,10 @@
     "quantity": 3
   },
   {
+    "type_id": 20312,
+    "quantity": 2
+  },
+  {
     "type_id": 3417,
     "quantity": 2
   },
@@ -2540,7 +1536,23 @@
     "quantity": 2
   },
   {
+    "type_id": 3342,
+    "quantity": 4
+  },
+  {
+    "type_id": 3349,
+    "quantity": 3
+  },
+  {
+    "type_id": 26261,
+    "quantity": 1
+  },
+  {
     "type_id": 21520,
+    "quantity": 6
+  },
+  {
+    "type_id": 3356,
     "quantity": 6
   },
   {
@@ -2548,12 +1560,28 @@
     "quantity": 1
   },
   {
+    "type_id": 3427,
+    "quantity": 1
+  },
+  {
     "type_id": 3435,
     "quantity": 8
   },
   {
+    "type_id": 3428,
+    "quantity": 1
+  },
+  {
+    "type_id": 19759,
+    "quantity": 1
+  },
+  {
     "type_id": 19760,
     "quantity": 1
+  },
+  {
+    "type_id": 3426,
+    "quantity": 3
   },
   {
     "type_id": 3437,
@@ -2568,6 +1596,14 @@
     "quantity": 3
   },
   {
+    "type_id": 3416,
+    "quantity": 2
+  },
+  {
+    "type_id": 3419,
+    "quantity": 4
+  },
+  {
     "type_id": 3422,
     "quantity": 4
   },
@@ -2580,12 +1616,44 @@
     "quantity": 1
   },
   {
+    "type_id": 3449,
+    "quantity": 8
+  },
+  {
+    "type_id": 3451,
+    "quantity": 5
+  },
+  {
     "type_id": 3320,
     "quantity": 3
   },
   {
+    "type_id": 12441,
+    "quantity": 3
+  },
+  {
+    "type_id": 3322,
+    "quantity": 2
+  },
+  {
+    "type_id": 27902,
+    "quantity": 3
+  },
+  {
+    "type_id": 26257,
+    "quantity": 4
+  },
+  {
     "type_id": 3392,
     "quantity": 4
+  },
+  {
+    "type_id": 3395,
+    "quantity": 3
+  },
+  {
+    "type_id": 22806,
+    "quantity": 3
   },
   {
     "type_id": 26256,
@@ -2596,6 +1664,30 @@
     "quantity": 3
   },
   {
+    "type_id": 20494,
+    "quantity": 4
+  },
+  {
+    "type_id": 16281,
+    "quantity": 2
+  },
+  {
+    "type_id": 3388,
+    "quantity": 3
+  },
+  {
+    "type_id": 3385,
+    "quantity": 2
+  },
+  {
+    "type_id": 3380,
+    "quantity": 3
+  },
+  {
+    "type_id": 3318,
+    "quantity": 6
+  },
+  {
     "type_id": 3317,
     "quantity": 7
   },
@@ -2604,12 +1696,28 @@
     "quantity": 4
   },
   {
+    "type_id": 3303,
+    "quantity": 4
+  },
+  {
     "type_id": 3310,
     "quantity": 3
   },
   {
+    "type_id": 3305,
+    "quantity": 4
+  },
+  {
     "type_id": 3316,
     "quantity": 4
+  },
+  {
+    "type_id": 3330,
+    "quantity": 4
+  },
+  {
+    "type_id": 3335,
+    "quantity": 3
   },
   {
     "type_id": 3331,
@@ -2617,6 +1725,10 @@
   },
   {
     "type_id": 3357,
+    "quantity": 4
+  },
+  {
+    "type_id": 3358,
     "quantity": 4
   },
   {
@@ -2636,16 +1748,40 @@
     "quantity": 3
   },
   {
+    "type_id": 3412,
+    "quantity": 1
+  },
+  {
     "type_id": 3411,
     "quantity": 2
+  },
+  {
+    "type_id": 3444,
+    "quantity": 5
   },
   {
     "type_id": 3446,
     "quantity": 5
   },
   {
+    "type_id": 3443,
+    "quantity": 2
+  },
+  {
+    "type_id": 3341,
+    "quantity": 3
+  },
+  {
+    "type_id": 3340,
+    "quantity": 2
+  },
+  {
     "type_id": 24244,
     "quantity": 1
+  },
+  {
+    "type_id": 21071,
+    "quantity": 4
   },
   {
     "type_id": 24277,
@@ -2654,6 +1790,10 @@
   {
     "type_id": 24268,
     "quantity": 1
+  },
+  {
+    "type_id": 17795,
+    "quantity": 3
   },
   {
     "type_id": 23871,
@@ -2676,11 +1816,23 @@
     "quantity": 2
   },
   {
+    "type_id": 20212,
+    "quantity": 1
+  },
+  {
     "type_id": 28832,
     "quantity": 11
   },
   {
     "type_id": 3804,
+    "quantity": 1
+  },
+  {
+    "type_id": 17815,
+    "quantity": 1
+  },
+  {
+    "type_id": 3319,
     "quantity": 1
   },
   {
@@ -2700,11 +1852,39 @@
     "quantity": 900
   },
   {
+    "type_id": 33058,
+    "quantity": 2
+  },
+  {
     "type_id": 33050,
     "quantity": 2
   },
   {
+    "type_id": 33040,
+    "quantity": 2
+  },
+  {
+    "type_id": 33064,
+    "quantity": 2
+  },
+  {
+    "type_id": 33019,
+    "quantity": 1
+  },
+  {
     "type_id": 33043,
+    "quantity": 1
+  },
+  {
+    "type_id": 33039,
+    "quantity": 1
+  },
+  {
+    "type_id": 33023,
+    "quantity": 1
+  },
+  {
+    "type_id": 3844,
     "quantity": 1
   },
   {
@@ -2712,15 +1892,35 @@
     "quantity": 3
   },
   {
+    "type_id": 32918,
+    "quantity": 5
+  },
+  {
     "type_id": 3435,
     "quantity": 5
+  },
+  {
+    "type_id": 16069,
+    "quantity": 1
   },
   {
     "type_id": 3312,
     "quantity": 2
   },
   {
+    "type_id": 3419,
+    "quantity": 2
+  },
+  {
     "type_id": 3318,
+    "quantity": 2
+  },
+  {
+    "type_id": 3311,
+    "quantity": 2
+  },
+  {
+    "type_id": 3412,
     "quantity": 2
   },
   {
@@ -2748,6 +1948,14 @@
     "quantity": 2
   },
   {
+    "type_id": 30975,
+    "quantity": 2
+  },
+  {
+    "type_id": 3777,
+    "quantity": 12
+  },
+  {
     "type_id": 4144,
     "quantity": 3
   },
@@ -2764,7 +1972,15 @@
     "quantity": 3
   },
   {
+    "type_id": 34427,
+    "quantity": 3
+  },
+  {
     "type_id": 34436,
+    "quantity": 3
+  },
+  {
+    "type_id": 34393,
     "quantity": 3
   },
   {
@@ -2784,12 +2000,28 @@
     "quantity": 3
   },
   {
+    "type_id": 34425,
+    "quantity": 3
+  },
+  {
+    "type_id": 33571,
+    "quantity": 1400
+  },
+  {
+    "type_id": 34428,
+    "quantity": 3
+  },
+  {
     "type_id": 34433,
     "quantity": 3
   },
   {
     "type_id": 34424,
     "quantity": 3
+  },
+  {
+    "type_id": 32289,
+    "quantity": 1
   },
   {
     "type_id": 34769,
@@ -2816,6 +2048,18 @@
     "quantity": 3
   },
   {
+    "type_id": 34777,
+    "quantity": 3
+  },
+  {
+    "type_id": 34778,
+    "quantity": 3
+  },
+  {
+    "type_id": 34726,
+    "quantity": 3
+  },
+  {
     "type_id": 34732,
     "quantity": 2
   },
@@ -2832,6 +2076,10 @@
     "quantity": 2
   },
   {
+    "type_id": 37889,
+    "quantity": 2
+  },
+  {
     "type_id": 37880,
     "quantity": 2
   },
@@ -2841,6 +2089,10 @@
   },
   {
     "type_id": 37895,
+    "quantity": 2
+  },
+  {
+    "type_id": 37886,
     "quantity": 2
   },
   {
@@ -2856,7 +2108,15 @@
     "quantity": 2
   },
   {
+    "type_id": 37887,
+    "quantity": 2
+  },
+  {
     "type_id": 37878,
+    "quantity": 2
+  },
+  {
+    "type_id": 37888,
     "quantity": 2
   },
   {
@@ -2868,15 +2128,43 @@
     "quantity": 3
   },
   {
+    "type_id": 44198,
+    "quantity": 3
+  },
+  {
     "type_id": 44110,
     "quantity": 1600
+  },
+  {
+    "type_id": 30549,
+    "quantity": 1
   },
   {
     "type_id": 34327,
     "quantity": 1
   },
   {
+    "type_id": 47029,
+    "quantity": 1
+  },
+  {
     "type_id": 47648,
+    "quantity": 3
+  },
+  {
+    "type_id": 47649,
+    "quantity": 3
+  },
+  {
+    "type_id": 47651,
+    "quantity": 3
+  },
+  {
+    "type_id": 44265,
+    "quantity": 600
+  },
+  {
+    "type_id": 47190,
     "quantity": 3
   },
   {
@@ -2888,12 +2176,28 @@
     "quantity": 3
   },
   {
+    "type_id": 47647,
+    "quantity": 3
+  },
+  {
+    "type_id": 49794,
+    "quantity": 2
+  },
+  {
+    "type_id": 47302,
+    "quantity": 300
+  },
+  {
     "type_id": 49799,
     "quantity": 2
   },
   {
     "type_id": 49706,
     "quantity": 2
+  },
+  {
+    "type_id": 49746,
+    "quantity": 18
   },
   {
     "type_id": 49796,
@@ -2908,8 +2212,24 @@
     "quantity": 30
   },
   {
+    "type_id": 49705,
+    "quantity": 1
+  },
+  {
+    "type_id": 49709,
+    "quantity": 3
+  },
+  {
     "type_id": 49805,
     "quantity": 1
+  },
+  {
+    "type_id": 33856,
+    "quantity": 1
+  },
+  {
+    "type_id": 52291,
+    "quantity": 3
   },
   {
     "type_id": 52273,
@@ -2924,6 +2244,10 @@
     "quantity": 3
   },
   {
+    "type_id": 52286,
+    "quantity": 3
+  },
+  {
     "type_id": 52297,
     "quantity": 3
   },
@@ -2932,7 +2256,23 @@
     "quantity": 3
   },
   {
+    "type_id": 52295,
+    "quantity": 3
+  },
+  {
+    "type_id": 53506,
+    "quantity": 3
+  },
+  {
+    "type_id": 53488,
+    "quantity": 3
+  },
+  {
     "type_id": 53505,
+    "quantity": 3
+  },
+  {
+    "type_id": 53486,
     "quantity": 3
   },
   {
@@ -2948,7 +2288,27 @@
     "quantity": 2
   },
   {
+    "type_id": 53491,
+    "quantity": 2
+  },
+  {
+    "type_id": 53498,
+    "quantity": 2
+  },
+  {
+    "type_id": 53489,
+    "quantity": 2
+  },
+  {
+    "type_id": 53490,
+    "quantity": 2
+  },
+  {
     "type_id": 53513,
+    "quantity": 2
+  },
+  {
+    "type_id": 53509,
     "quantity": 2
   },
   {
@@ -2960,6 +2320,10 @@
     "quantity": 2
   },
   {
+    "type_id": 53508,
+    "quantity": 2
+  },
+  {
     "type_id": 53053,
     "quantity": 3
   },
@@ -2968,11 +2332,47 @@
     "quantity": 1
   },
   {
+    "type_id": 60951,
+    "quantity": 1
+  },
+  {
+    "type_id": 41408,
+    "quantity": 1
+  },
+  {
     "type_id": 89263,
     "quantity": 18
   },
   {
+    "type_id": 83282,
+    "quantity": 3
+  },
+  {
+    "type_id": 83068,
+    "quantity": 1
+  },
+  {
+    "type_id": 60575,
+    "quantity": 5
+  },
+  {
+    "type_id": 89261,
+    "quantity": 15
+  },
+  {
+    "type_id": 82379,
+    "quantity": 2
+  },
+  {
     "type_id": 89327,
+    "quantity": 3
+  },
+  {
+    "type_id": 89266,
+    "quantity": 2
+  },
+  {
+    "type_id": 89265,
     "quantity": 3
   },
   {
@@ -2984,7 +2384,15 @@
     "quantity": 3
   },
   {
+    "type_id": 63782,
+    "quantity": 2
+  },
+  {
     "type_id": 63773,
+    "quantity": 1
+  },
+  {
+    "type_id": 3446,
     "quantity": 1
   },
   {
@@ -2992,16 +2400,40 @@
     "quantity": 1
   },
   {
+    "type_id": 19921,
+    "quantity": 1
+  },
+  {
+    "type_id": 45584,
+    "quantity": 1
+  },
+  {
     "type_id": 60238,
     "quantity": 1
+  },
+  {
+    "type_id": 60239,
+    "quantity": 1
+  },
+  {
+    "type_id": 83639,
+    "quantity": 82
   },
   {
     "type_id": 83679,
     "quantity": 105
   },
   {
+    "type_id": 17894,
+    "quantity": 11
+  },
+  {
     "type_id": 46381,
     "quantity": 3
+  },
+  {
+    "type_id": 89706,
+    "quantity": 10
   },
   {
     "type_id": 55358,
@@ -3012,6 +2444,14 @@
     "quantity": 2
   },
   {
+    "type_id": 53221,
+    "quantity": 1
+  },
+  {
+    "type_id": 53217,
+    "quantity": 1
+  },
+  {
     "type_id": 89708,
     "quantity": 8
   },
@@ -3020,28 +2460,68 @@
     "quantity": 2
   },
   {
+    "type_id": 78357,
+    "quantity": 6
+  },
+  {
     "type_id": 21791,
     "quantity": 7
+  },
+  {
+    "type_id": 89937,
+    "quantity": 9
   },
   {
     "type_id": 90135,
     "quantity": 16
   },
   {
+    "type_id": 89935,
+    "quantity": 39
+  },
+  {
     "type_id": 90134,
     "quantity": 16
+  },
+  {
+    "type_id": 54830,
+    "quantity": 3
   },
   {
     "type_id": 54714,
     "quantity": 3
   },
   {
+    "type_id": 90118,
+    "quantity": 8
+  },
+  {
     "type_id": 57445,
     "quantity": 4
   },
   {
+    "type_id": 85178,
+    "quantity": 33
+  },
+  {
     "type_id": 90072,
     "quantity": 309
+  },
+  {
+    "type_id": 83266,
+    "quantity": 3
+  },
+  {
+    "type_id": 73408,
+    "quantity": 500
+  },
+  {
+    "type_id": 78776,
+    "quantity": 1
+  },
+  {
+    "type_id": 81350,
+    "quantity": 1456
   },
   {
     "type_id": 26252,
@@ -3052,6 +2532,10 @@
     "quantity": 2
   },
   {
+    "type_id": 42794,
+    "quantity": 1
+  },
+  {
     "type_id": 78786,
     "quantity": 1
   },
@@ -3060,8 +2544,28 @@
     "quantity": 7
   },
   {
+    "type_id": 44267,
+    "quantity": 400
+  },
+  {
+    "type_id": 90117,
+    "quantity": 3
+  },
+  {
+    "type_id": 60672,
+    "quantity": 1
+  },
+  {
+    "type_id": 60673,
+    "quantity": 1
+  },
+  {
     "type_id": 85154,
     "quantity": 2
+  },
+  {
+    "type_id": 26258,
+    "quantity": 3
   },
   {
     "type_id": 42788,
@@ -3072,12 +2576,36 @@
     "quantity": 1
   },
   {
+    "type_id": 26257,
+    "quantity": 1
+  },
+  {
     "type_id": 84339,
     "quantity": 2
   },
   {
+    "type_id": 78766,
+    "quantity": 1
+  },
+  {
+    "type_id": 56787,
+    "quantity": 2
+  },
+  {
+    "type_id": 89943,
+    "quantity": 9
+  },
+  {
     "type_id": 89954,
     "quantity": 9
+  },
+  {
+    "type_id": 84348,
+    "quantity": 1
+  },
+  {
+    "type_id": 83283,
+    "quantity": 3
   },
   {
     "type_id": 85140,
@@ -3086,6 +2614,14 @@
   {
     "type_id": 88482,
     "quantity": 3
+  },
+  {
+    "type_id": 87319,
+    "quantity": 9
+  },
+  {
+    "type_id": 85145,
+    "quantity": 1
   },
   {
     "type_id": 90017,
@@ -3100,7 +2636,15 @@
     "quantity": 2
   },
   {
+    "type_id": 54948,
+    "quantity": 2
+  },
+  {
     "type_id": 56639,
+    "quantity": 1
+  },
+  {
+    "type_id": 78777,
     "quantity": 1
   },
   {
@@ -3116,7 +2660,15 @@
     "quantity": 1
   },
   {
+    "type_id": 55529,
+    "quantity": 1
+  },
+  {
     "type_id": 55540,
+    "quantity": 1
+  },
+  {
+    "type_id": 55528,
     "quantity": 1
   },
   {
@@ -3124,8 +2676,24 @@
     "quantity": 1
   },
   {
+    "type_id": 55600,
+    "quantity": 1
+  },
+  {
+    "type_id": 55586,
+    "quantity": 1
+  },
+  {
+    "type_id": 25599,
+    "quantity": 18
+  },
+  {
     "type_id": 25597,
     "quantity": 1
+  },
+  {
+    "type_id": 88472,
+    "quantity": 12
   },
   {
     "type_id": 83271,
@@ -3144,7 +2712,15 @@
     "quantity": 328
   },
   {
+    "type_id": 89507,
+    "quantity": 5
+  },
+  {
     "type_id": 90599,
+    "quantity": 9
+  },
+  {
+    "type_id": 90597,
     "quantity": 9
   },
   {
@@ -3164,8 +2740,20 @@
     "quantity": 9
   },
   {
+    "type_id": 90610,
+    "quantity": 9
+  },
+  {
+    "type_id": 90564,
+    "quantity": 15
+  },
+  {
     "type_id": 90607,
     "quantity": 15
+  },
+  {
+    "type_id": 74387,
+    "quantity": 5
   },
   {
     "type_id": 90595,
@@ -3176,12 +2764,24 @@
     "quantity": 9
   },
   {
+    "type_id": 90705,
+    "quantity": 5
+  },
+  {
     "type_id": 91148,
     "quantity": 12
   },
   {
+    "type_id": 3315,
+    "quantity": 1
+  },
+  {
     "type_id": 91128,
     "quantity": 15
+  },
+  {
+    "type_id": 80240,
+    "quantity": 3
   },
   {
     "type_id": 90736,
@@ -3196,12 +2796,32 @@
     "quantity": 19
   },
   {
+    "type_id": 23705,
+    "quantity": 4
+  },
+  {
+    "type_id": 213,
+    "quantity": 943
+  },
+  {
     "type_id": 212,
+    "quantity": 1000
+  },
+  {
+    "type_id": 211,
     "quantity": 1000
   },
   {
     "type_id": 29011,
     "quantity": 1
+  },
+  {
+    "type_id": 3332,
+    "quantity": 2
+  },
+  {
+    "type_id": 91117,
+    "quantity": 9
   },
   {
     "type_id": 90704,
@@ -3236,7 +2856,35 @@
     "quantity": 9
   },
   {
+    "type_id": 91133,
+    "quantity": 9
+  },
+  {
+    "type_id": 91156,
+    "quantity": 9
+  },
+  {
+    "type_id": 91204,
+    "quantity": 3
+  },
+  {
     "type_id": 91394,
+    "quantity": 1
+  },
+  {
+    "type_id": 91395,
+    "quantity": 2
+  },
+  {
+    "type_id": 53461,
+    "quantity": 800
+  },
+  {
+    "type_id": 85781,
+    "quantity": 1
+  },
+  {
+    "type_id": 46860,
     "quantity": 1
   },
   {
@@ -3248,8 +2896,16 @@
     "quantity": 2
   },
   {
+    "type_id": 91399,
+    "quantity": 3
+  },
+  {
     "type_id": 57149,
     "quantity": 800
+  },
+  {
+    "type_id": 91403,
+    "quantity": 1
   },
   {
     "type_id": 85783,
@@ -3260,11 +2916,19 @@
     "quantity": 1
   },
   {
+    "type_id": 46934,
+    "quantity": 1
+  },
+  {
     "type_id": 44148,
     "quantity": 1
   },
   {
     "type_id": 46979,
+    "quantity": 1
+  },
+  {
+    "type_id": 44147,
     "quantity": 1
   },
   {
@@ -3280,7 +2944,19 @@
     "quantity": 1
   },
   {
+    "type_id": 46938,
+    "quantity": 1
+  },
+  {
     "type_id": 44144,
+    "quantity": 1
+  },
+  {
+    "type_id": 44162,
+    "quantity": 1
+  },
+  {
+    "type_id": 57074,
     "quantity": 1
   },
   {
@@ -3288,7 +2964,15 @@
     "quantity": 1
   },
   {
+    "type_id": 46967,
+    "quantity": 1
+  },
+  {
     "type_id": 60907,
+    "quantity": 1
+  },
+  {
+    "type_id": 46910,
     "quantity": 1
   },
   {
@@ -3296,7 +2980,19 @@
     "quantity": 1
   },
   {
+    "type_id": 53379,
+    "quantity": 1
+  },
+  {
     "type_id": 46925,
+    "quantity": 1
+  },
+  {
+    "type_id": 46917,
+    "quantity": 1
+  },
+  {
+    "type_id": 79742,
     "quantity": 1
   },
   {
@@ -3312,7 +3008,19 @@
     "quantity": 2
   },
   {
+    "type_id": 79731,
+    "quantity": 1
+  },
+  {
+    "type_id": 46946,
+    "quantity": 1
+  },
+  {
     "type_id": 46884,
+    "quantity": 1
+  },
+  {
+    "type_id": 47009,
     "quantity": 1
   },
   {
@@ -3344,8 +3052,20 @@
     "quantity": 5
   },
   {
+    "type_id": 92375,
+    "quantity": 17
+  },
+  {
+    "type_id": 55745,
+    "quantity": 3
+  },
+  {
     "type_id": 92278,
     "quantity": 4
+  },
+  {
+    "type_id": 91986,
+    "quantity": 1
   },
   {
     "type_id": 49991,
@@ -3360,12 +3080,28 @@
     "quantity": 10
   },
   {
+    "type_id": 92591,
+    "quantity": 10
+  },
+  {
     "type_id": 93357,
+    "quantity": 14
+  },
+  {
+    "type_id": 93361,
     "quantity": 14
   },
   {
     "type_id": 88134,
     "quantity": 11
+  },
+  {
+    "type_id": 88133,
+    "quantity": 14
+  },
+  {
+    "type_id": 93363,
+    "quantity": 14
   },
   {
     "type_id": 2082,
@@ -3376,11 +3112,23 @@
     "quantity": 10
   },
   {
+    "type_id": 33394,
+    "quantity": 10
+  },
+  {
     "type_id": 30488,
     "quantity": 8
   },
   {
     "type_id": 27405,
+    "quantity": 2000
+  },
+  {
+    "type_id": 27413,
+    "quantity": 2000
+  },
+  {
+    "type_id": 24486,
     "quantity": 2000
   },
   {
@@ -3408,6 +3156,10 @@
     "quantity": 2000
   },
   {
+    "type_id": 13856,
+    "quantity": 2000
+  },
+  {
     "type_id": 2679,
     "quantity": 2000
   },
@@ -3420,11 +3172,19 @@
     "quantity": 1
   },
   {
+    "type_id": 63780,
+    "quantity": 1
+  },
+  {
     "type_id": 30486,
     "quantity": 8
   },
   {
     "type_id": 94135,
+    "quantity": 15
+  },
+  {
+    "type_id": 94131,
     "quantity": 15
   },
   {
@@ -3452,6 +3212,10 @@
     "quantity": 3
   },
   {
+    "type_id": 95463,
+    "quantity": 2
+  },
+  {
     "type_id": 94127,
     "quantity": 15
   },
@@ -3472,6 +3236,10 @@
     "quantity": 9
   },
   {
+    "type_id": 16272,
+    "quantity": 27395
+  },
+  {
     "type_id": 40520,
     "quantity": 1
   },
@@ -3480,8 +3248,20 @@
     "quantity": 1
   },
   {
+    "type_id": 95398,
+    "quantity": 6
+  },
+  {
     "type_id": 95406,
     "quantity": 3
+  },
+  {
+    "type_id": 84165,
+    "quantity": 1
+  },
+  {
+    "type_id": 44270,
+    "quantity": 100
   },
   {
     "type_id": 95402,
@@ -3500,6 +3280,66 @@
     "quantity": 1
   },
   {
+    "type_id": 40520,
+    "quantity": 1
+  },
+  {
+    "type_id": 40520,
+    "quantity": 1
+  },
+  {
+    "type_id": 40520,
+    "quantity": 1
+  },
+  {
+    "type_id": 40520,
+    "quantity": 1
+  },
+  {
+    "type_id": 40520,
+    "quantity": 4
+  },
+  {
+    "type_id": 40520,
+    "quantity": 1
+  },
+  {
+    "type_id": 40520,
+    "quantity": 1
+  },
+  {
+    "type_id": 40520,
+    "quantity": 1
+  },
+  {
+    "type_id": 40520,
+    "quantity": 1
+  },
+  {
+    "type_id": 40520,
+    "quantity": 1
+  },
+  {
+    "type_id": 40520,
+    "quantity": 1
+  },
+  {
+    "type_id": 40520,
+    "quantity": 1
+  },
+  {
+    "type_id": 92541,
+    "quantity": 1
+  },
+  {
+    "type_id": 24495,
+    "quantity": 2000
+  },
+  {
+    "type_id": 35794,
+    "quantity": 1
+  },
+  {
     "type_id": 35794,
     "quantity": 1
   },
@@ -3508,8 +3348,28 @@
     "quantity": 2
   },
   {
+    "type_id": 27387,
+    "quantity": 4000
+  },
+  {
+    "type_id": 2613,
+    "quantity": 2000
+  },
+  {
     "type_id": 27371,
     "quantity": 2000
+  },
+  {
+    "type_id": 27381,
+    "quantity": 2000
+  },
+  {
+    "type_id": 25600,
+    "quantity": 6
+  },
+  {
+    "type_id": 2048,
+    "quantity": 1
   },
   {
     "type_id": 40520,
@@ -3533,11 +3393,23 @@
   },
   {
     "type_id": 17470,
+    "quantity": 1870
+  },
+  {
+    "type_id": 17470,
     "quantity": 4017
   },
   {
     "type_id": 96834,
     "quantity": 6
+  },
+  {
+    "type_id": 96843,
+    "quantity": 7
+  },
+  {
+    "type_id": 84167,
+    "quantity": 1
   },
   {
     "type_id": 71755,
@@ -3546,6 +3418,14 @@
   {
     "type_id": 44260,
     "quantity": 100
+  },
+  {
+    "type_id": 84172,
+    "quantity": 1
+  },
+  {
+    "type_id": 84173,
+    "quantity": 1
   },
   {
     "type_id": 84174,
@@ -3564,6 +3444,10 @@
     "quantity": 5000
   },
   {
+    "type_id": 24497,
+    "quantity": 5000
+  },
+  {
     "type_id": 24499,
     "quantity": 5000
   },
@@ -3572,8 +3456,20 @@
     "quantity": 1
   },
   {
+    "type_id": 2299,
+    "quantity": 1
+  },
+  {
     "type_id": 2303,
     "quantity": 1
+  },
+  {
+    "type_id": 96542,
+    "quantity": 5
+  },
+  {
+    "type_id": 96832,
+    "quantity": 6
   },
   {
     "type_id": 96828,
@@ -3582,6 +3478,14 @@
   {
     "type_id": 96820,
     "quantity": 3
+  },
+  {
+    "type_id": 40520,
+    "quantity": 1
+  },
+  {
+    "type_id": 40520,
+    "quantity": 1
   },
   {
     "type_id": 40520,
@@ -3620,12 +3524,20 @@
     "quantity": 1
   },
   {
+    "type_id": 42205,
+    "quantity": 1
+  },
+  {
     "type_id": 19119,
     "quantity": 6
   },
   {
     "type_id": 33985,
     "quantity": 2
+  },
+  {
+    "type_id": 28801,
+    "quantity": 1
   },
   {
     "type_id": 57444,
@@ -3652,6 +3564,10 @@
     "quantity": 1
   },
   {
+    "type_id": 83679,
+    "quantity": 1
+  },
+  {
     "type_id": 94064,
     "quantity": 3
   },
@@ -3666,6 +3582,18 @@
   {
     "type_id": 54748,
     "quantity": 12
+  },
+  {
+    "type_id": 93908,
+    "quantity": 2
+  },
+  {
+    "type_id": 17470,
+    "quantity": 2147
+  },
+  {
+    "type_id": 13965,
+    "quantity": 10
   },
   {
     "type_id": 14142,
@@ -3696,7 +3624,19 @@
     "quantity": 3
   },
   {
+    "type_id": 98307,
+    "quantity": 3
+  },
+  {
     "type_id": 98303,
+    "quantity": 3
+  },
+  {
+    "type_id": 98314,
+    "quantity": 3
+  },
+  {
+    "type_id": 98316,
     "quantity": 3
   },
   {
@@ -3728,12 +3668,24 @@
     "quantity": 2
   },
   {
+    "type_id": 45591,
+    "quantity": 3
+  },
+  {
     "type_id": 14140,
     "quantity": 1
   },
   {
     "type_id": 98137,
     "quantity": 38
+  },
+  {
+    "type_id": 47875,
+    "quantity": 12
+  },
+  {
+    "type_id": 19231,
+    "quantity": 8
   },
   {
     "type_id": 28801,
@@ -3744,15 +3696,51 @@
     "quantity": 4
   },
   {
-    "type_id": 33985,
-    "quantity": 8
+    "type_id": 90469,
+    "quantity": 10
   },
   {
     "type_id": 49729,
     "quantity": 5
   },
   {
-    "type_id": 52997,
+    "type_id": 16056,
+    "quantity": 2
+  },
+  {
+    "type_id": 40361,
+    "quantity": 2
+  },
+  {
+    "type_id": 13925,
+    "quantity": 4
+  },
+  {
+    "type_id": 28811,
+    "quantity": 10
+  },
+  {
+    "type_id": 14102,
     "quantity": 3
+  },
+  {
+    "type_id": 98430,
+    "quantity": 14
+  },
+  {
+    "type_id": 28750,
+    "quantity": 4
+  },
+  {
+    "type_id": 19282,
+    "quantity": 3
+  },
+  {
+    "type_id": 33985,
+    "quantity": 12
+  },
+  {
+    "type_id": 18692,
+    "quantity": 1
   }
 ]

@@ -1,6 +1,7 @@
 import dataclasses
 import json
 import os
+import re
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -306,6 +307,32 @@ def run_hybrid_code_review(
     result["saved_to"] = out_path
     return result
 
+import dataclasses
+import re
+
+
+def _extract_src_desk_float_field(desk_config_src: str, desk: str, field_name: str) -> float | None:
+    """Extracts a float field value for `desk` from `desk_config_src` if present."""
+    pattern = re.compile(
+        rf'"{re.escape(desk)}"\s*:\s*DeskProfile\((.*?)\n\s*\),',
+        re.DOTALL,
+    )
+    block_match = pattern.search(desk_config_src)
+    if not block_match:
+        return None
+    field_match = re.search(
+        rf"^\s*{re.escape(field_name)}\s*=\s*([-+]?\d+(?:\.\d+)?)\s*,?\s*$",
+        block_match.group(1),
+        re.MULTILINE,
+    )
+    if not field_match:
+        return None
+    try:
+        return float(field_match.group(1))
+    except (TypeError, ValueError):
+        return None
+
+
 def _apply_approved_stage1_to_desk_config(
     desk_config_src: str,
     approved_params: list[dict],
@@ -334,13 +361,17 @@ def _apply_approved_stage1_to_desk_config(
             continue
 
         cur_cfg = updated_profiles[desk]
-        cur_val = getattr(cur_cfg, param)
+        src_val = _extract_src_desk_float_field(desk_config_src, desk, param)
+        cur_val = src_val if src_val is not None else getattr(cur_cfg, param)
         if cur_val == val:
             continue
 
         updates = {param: val}
         if param == "min_margin":
-            updates["live_min_margin"] = max(cur_cfg.cancel_floor + 0.5, val)
+            src_live = _extract_src_desk_float_field(desk_config_src, desk, "live_min_margin")
+            cur_live = src_live if src_live is not None else cur_cfg.live_min_margin
+            updates["live_min_margin"] = max(cur_cfg.cancel_floor + 0.5, cur_live, val)
+
         updated_profiles[desk] = dataclasses.replace(cur_cfg, **updates)
         applied.append({
             "desk": desk,
@@ -366,7 +397,7 @@ def _apply_approved_stage1_to_desk_config(
         if stripped == "),":
             current_desk = None
 
-        if current_desk:
+        if current_desk and current_desk in updated_profiles:
             cfg = updated_profiles[current_desk]
             for field_name in allowed_fields:
                 prefix = f"        {field_name}="

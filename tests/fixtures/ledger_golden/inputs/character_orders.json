@@ -12,12 +12,6 @@
       "volume_total": 1,
       "escrow": 212600000.0
     },
-    "45591": {
-      "price": 34630000.0,
-      "volume_remain": 5,
-      "volume_total": 8,
-      "escrow": 173150000.0
-    },
     "15753": {
       "price": 33020000.0,
       "volume_remain": 4,
@@ -84,12 +78,6 @@
       "volume_total": 1,
       "escrow": 238900000.0
     },
-    "27186": {
-      "price": 25490000.0,
-      "volume_remain": 7,
-      "volume_total": 8,
-      "escrow": 178430000.0
-    },
     "48438": {
       "price": 219300000.0,
       "volume_remain": 3,
@@ -104,9 +92,9 @@
     },
     "18692": {
       "price": 39300000.0,
-      "volume_remain": 38,
+      "volume_remain": 37,
       "volume_total": 38,
-      "escrow": 1493400000.0
+      "escrow": 1454100000.0
     },
     "13998": {
       "price": 78820000.0,
@@ -145,10 +133,10 @@
       "escrow": 430000000.0
     },
     "19009": {
-      "price": 62900000.0,
+      "price": 64890000.0,
       "volume_remain": 8,
       "volume_total": 8,
-      "escrow": 503200000.0
+      "escrow": 519120000.0
     },
     "19345": {
       "price": 96230000.0,
@@ -210,12 +198,6 @@
       "volume_total": 5,
       "escrow": 277600000.0
     },
-    "40361": {
-      "price": 5998000.0,
-      "volume_remain": 24,
-      "volume_total": 45,
-      "escrow": 143952000.0
-    },
     "15739": {
       "price": 15040000.0,
       "volume_remain": 17,
@@ -260,9 +242,9 @@
     },
     "19282": {
       "price": 86350000.0,
-      "volume_remain": 17,
+      "volume_remain": 14,
       "volume_total": 17,
-      "escrow": 1467950000.0
+      "escrow": 1208900000.0
     },
     "15764": {
       "price": 90220000.0,
@@ -276,23 +258,11 @@
       "volume_total": 1,
       "escrow": 315000000.0
     },
-    "13976": {
-      "price": 16210000.0,
-      "volume_remain": 22,
-      "volume_total": 22,
-      "escrow": 356620000.0
-    },
-    "47839": {
-      "price": 137000000.0,
-      "volume_remain": 2,
-      "volume_total": 2,
-      "escrow": 274000000.0
-    },
     "97651": {
-      "price": 126900000.0,
+      "price": 130500000.0,
       "volume_remain": 2,
       "volume_total": 2,
-      "escrow": 253800000.0
+      "escrow": 261000000.0
     },
     "4294": {
       "price": 98090000.0,
@@ -301,10 +271,10 @@
       "escrow": 196180000.0
     },
     "16057": {
-      "price": 94220000.0,
+      "price": 94950000.0,
       "volume_remain": 2,
       "volume_total": 2,
-      "escrow": 188440000.0
+      "escrow": 189900000.0
     },
     "47830": {
       "price": 36550000.0,
@@ -342,17 +312,11 @@
       "volume_total": 1,
       "escrow": 128500000.0
     },
-    "14102": {
-      "price": 23400000.0,
-      "volume_remain": 5,
-      "volume_total": 5,
-      "escrow": 117000000.0
-    },
     "98430": {
-      "price": 11030000.0,
-      "volume_remain": 18,
+      "price": 11350000.0,
+      "volume_remain": 4,
       "volume_total": 20,
-      "escrow": 198540000.0
+      "escrow": 45400000.0
     },
     "98431": {
       "price": 45030000.0,
@@ -373,10 +337,10 @@
       "escrow": 1236000000.0
     },
     "96145": {
-      "price": 1003000000.0,
+      "price": 1064000000.0,
       "volume_remain": 1,
       "volume_total": 1,
-      "escrow": 1003000000.0
+      "escrow": 1064000000.0
     },
     "96144": {
       "price": 131600000.0,
@@ -397,10 +361,10 @@
       "escrow": 155100000.0
     },
     "14220": {
-      "price": 36590000.0,
+      "price": 37370000.0,
       "volume_remain": 4,
       "volume_total": 4,
-      "escrow": 146360000.0
+      "escrow": 149480000.0
     },
     "41174": {
       "price": 141300000.0,
@@ -415,10 +379,10 @@
       "escrow": 143610000.0
     },
     "41525": {
-      "price": 64980000.0,
+      "price": 67210000.0,
       "volume_remain": 2,
       "volume_total": 2,
-      "escrow": 129960000.0
+      "escrow": 134420000.0
     },
     "98168": {
       "price": 146400000.0,
@@ -427,10 +391,10 @@
       "escrow": 146400000.0
     },
     "47447": {
-      "price": 15620000.0,
+      "price": 15860000.0,
       "volume_remain": 6,
       "volume_total": 6,
-      "escrow": 93720000.0
+      "escrow": 95160000.0
     },
     "60472": {
       "price": 7321000.0,
@@ -457,10 +421,10 @@
       "escrow": 168900000.0
     },
     "15751": {
-      "price": 105100000.0,
+      "price": 110300000.0,
       "volume_remain": 1,
       "volume_total": 1,
-      "escrow": 105100000.0
+      "escrow": 110300000.0
     },
     "13984": {
       "price": 18260000.0,
@@ -487,34 +451,22 @@
       "escrow": 208400000.0
     },
     "53857": {
-      "price": 134000000.0,
+      "price": 137900000.0,
       "volume_remain": 1,
       "volume_total": 1,
-      "escrow": 134000000.0
+      "escrow": 137900000.0
     },
     "57119": {
-      "price": 124700000.0,
+      "price": 138000000.0,
       "volume_remain": 1,
       "volume_total": 1,
-      "escrow": 124700000.0
-    },
-    "25530": {
-      "price": 85120000.0,
-      "volume_remain": 3,
-      "volume_total": 3,
-      "escrow": 255360000.0
+      "escrow": 138000000.0
     },
     "54399": {
       "price": 142900000.0,
       "volume_remain": 1,
       "volume_total": 1,
       "escrow": 142900000.0
-    },
-    "47875": {
-      "price": 100900000.0,
-      "volume_remain": 5,
-      "volume_total": 12,
-      "escrow": 504500000.0
     },
     "13926": {
       "price": 43930000.0,
@@ -523,16 +475,16 @@
       "escrow": 263580000.0
     },
     "32262": {
-      "price": 211900000.0,
+      "price": 217000000.0,
       "volume_remain": 1,
       "volume_total": 1,
-      "escrow": 211900000.0
+      "escrow": 217000000.0
     },
     "85750": {
-      "price": 124400000.0,
+      "price": 126000000.0,
       "volume_remain": 1,
       "volume_total": 1,
-      "escrow": 124400000.0
+      "escrow": 126000000.0
     },
     "52244": {
       "price": 325100000.0,
@@ -565,16 +517,16 @@
       "escrow": 209400000.0
     },
     "3532": {
-      "price": 167000000.0,
+      "price": 169200000.0,
       "volume_remain": 1,
       "volume_total": 1,
-      "escrow": 167000000.0
+      "escrow": 169200000.0
     },
     "18963": {
-      "price": 157600000.0,
+      "price": 164800000.0,
       "volume_remain": 1,
       "volume_total": 1,
-      "escrow": 157600000.0
+      "escrow": 164800000.0
     },
     "37624": {
       "price": 67320000.0,
@@ -589,10 +541,10 @@
       "escrow": 120750000.0
     },
     "28800": {
-      "price": 122800000.0,
+      "price": 134600000.0,
       "volume_remain": 1,
       "volume_total": 1,
-      "escrow": 122800000.0
+      "escrow": 134600000.0
     },
     "92541": {
       "price": 1886000000.0,
@@ -607,22 +559,10 @@
       "escrow": 190300000.0
     },
     "33973": {
-      "price": 173900000.0,
+      "price": 177900000.0,
       "volume_remain": 1,
       "volume_total": 1,
-      "escrow": 173900000.0
-    },
-    "14262": {
-      "price": 54740000.0,
-      "volume_remain": 6,
-      "volume_total": 6,
-      "escrow": 328440000.0
-    },
-    "41059": {
-      "price": 116300000.0,
-      "volume_remain": 2,
-      "volume_total": 2,
-      "escrow": 232600000.0
+      "escrow": 177900000.0
     },
     "17546": {
       "price": 227600000.0,
@@ -630,47 +570,83 @@
       "volume_total": 1,
       "escrow": 227600000.0
     },
-    "14172": {
-      "price": 14920000.0,
-      "volume_remain": 1,
-      "volume_total": 12,
-      "escrow": 14920000.01
-    },
-    "47806": {
-      "price": 67050000.0,
-      "volume_remain": 2,
-      "volume_total": 2,
-      "escrow": 134100000.0
-    },
     "47297": {
-      "price": 33470000.0,
-      "volume_remain": 4,
+      "price": 34190000.0,
+      "volume_remain": 2,
       "volume_total": 4,
-      "escrow": 133880000.0
-    },
-    "98137": {
-      "price": 6601000.0,
-      "volume_remain": 19,
-      "volume_total": 19,
-      "escrow": 125419000.0
-    },
-    "13982": {
-      "price": 20400000.0,
-      "volume_remain": 19,
-      "volume_total": 19,
-      "escrow": 387600000.0
-    },
-    "18869": {
-      "price": 90950000.0,
-      "volume_remain": 4,
-      "volume_total": 4,
-      "escrow": 363800000.0
+      "escrow": 68380000.0
     },
     "19187": {
       "price": 64410000.0,
       "volume_remain": 4,
       "volume_total": 4,
       "escrow": 257640000.0
+    },
+    "13945": {
+      "price": 66820000.0,
+      "volume_remain": 14,
+      "volume_total": 14,
+      "escrow": 935480000.0
+    },
+    "37452": {
+      "price": 50780000.0,
+      "volume_remain": 8,
+      "volume_total": 8,
+      "escrow": 406240000.0
+    },
+    "14172": {
+      "price": 14920000.0,
+      "volume_remain": 16,
+      "volume_total": 19,
+      "escrow": 238720000.0
+    },
+    "52997": {
+      "price": 93800000.0,
+      "volume_remain": 3,
+      "volume_total": 3,
+      "escrow": 281400000.0
+    },
+    "47839": {
+      "price": 135400000.0,
+      "volume_remain": 2,
+      "volume_total": 2,
+      "escrow": 270800000.0
+    },
+    "25530": {
+      "price": 77550000.0,
+      "volume_remain": 2,
+      "volume_total": 3,
+      "escrow": 155100000.0
+    },
+    "49729": {
+      "price": 24550000.0,
+      "volume_remain": 6,
+      "volume_total": 6,
+      "escrow": 147300000.0
+    },
+    "54748": {
+      "price": 137300000.0,
+      "volume_remain": 1,
+      "volume_total": 1,
+      "escrow": 137300000.0
+    },
+    "48430": {
+      "price": 18650000.0,
+      "volume_remain": 7,
+      "volume_total": 7,
+      "escrow": 130550000.0
+    },
+    "19149": {
+      "price": 35010000.0,
+      "volume_remain": 12,
+      "volume_total": 26,
+      "escrow": 420120000.0
+    },
+    "14127": {
+      "price": 26050000.0,
+      "volume_remain": 7,
+      "volume_total": 7,
+      "escrow": 182350000.0
     }
   },
   "sells": {
@@ -908,12 +884,6 @@
       "volume_total": 8,
       "escrow": 1129600000.0
     },
-    "14100": {
-      "price": 42370000.0,
-      "volume_remain": 4,
-      "volume_total": 7,
-      "escrow": 169480000.0
-    },
     "45586": {
       "price": 37890000.0,
       "volume_remain": 6,
@@ -1004,12 +974,6 @@
       "volume_total": 3,
       "escrow": 979800000.0
     },
-    "19038": {
-      "price": 344300000.0,
-      "volume_remain": 7,
-      "volume_total": 7,
-      "escrow": 2410100000.0
-    },
     "41219": {
       "price": 50290000.0,
       "volume_remain": 3,
@@ -1017,16 +981,16 @@
       "escrow": 150870000.0
     },
     "13965": {
-      "price": 20570000.0,
-      "volume_remain": 4,
+      "price": 18170000.0,
+      "volume_remain": 3,
       "volume_total": 7,
-      "escrow": 82280000.0
+      "escrow": 54510000.0
     },
     "22119": {
       "price": 42850000.0,
-      "volume_remain": 26,
+      "volume_remain": 23,
       "volume_total": 26,
-      "escrow": 1114100000.0
+      "escrow": 985550000.0
     },
     "28809": {
       "price": 109100000.0,
@@ -1053,10 +1017,10 @@
       "escrow": 2235000000.0
     },
     "23868": {
-      "price": 98530000.0,
+      "price": 98200000.0,
       "volume_remain": 1,
       "volume_total": 2,
-      "escrow": 98530000.0
+      "escrow": 98200000.0
     },
     "15790": {
       "price": 26810000.0,
@@ -1077,10 +1041,10 @@
       "escrow": 1654200000.0
     },
     "13925": {
-      "price": 46580000.0,
+      "price": 42890000.0,
       "volume_remain": 1,
       "volume_total": 1,
-      "escrow": 46580000.0
+      "escrow": 42890000.0
     },
     "13998": {
       "price": 96250000.0,
@@ -1100,35 +1064,17 @@
       "volume_total": 1,
       "escrow": 1594000000.0
     },
-    "37452": {
-      "price": 59820000.0,
-      "volume_remain": 8,
-      "volume_total": 8,
-      "escrow": 478560000.0
-    },
     "14174": {
       "price": 19980000.0,
       "volume_remain": 3,
       "volume_total": 3,
       "escrow": 59940000.0
     },
-    "14136": {
-      "price": 23980000.0,
-      "volume_remain": 6,
-      "volume_total": 8,
-      "escrow": 143880000.0
-    },
     "34590": {
       "price": 233800000.0,
       "volume_remain": 2,
       "volume_total": 2,
       "escrow": 467600000.0
-    },
-    "52242": {
-      "price": 1549000000.0,
-      "volume_remain": 1,
-      "volume_total": 2,
-      "escrow": 1549000000.0
     },
     "31967": {
       "price": 177600000.0,
@@ -1161,10 +1107,10 @@
       "escrow": 215820000.0
     },
     "13970": {
-      "price": 22440000.0,
-      "volume_remain": 7,
+      "price": 17080000.0,
+      "volume_remain": 2,
       "volume_total": 11,
-      "escrow": 157080000.0
+      "escrow": 34160000.0
     },
     "13974": {
       "price": 14670000.0,
@@ -1179,22 +1125,16 @@
       "escrow": 227400000.0
     },
     "18979": {
-      "price": 348600000.0,
-      "volume_remain": 7,
-      "volume_total": 7,
-      "escrow": 2440200000.0
-    },
-    "97956": {
-      "price": 95940000.0,
+      "price": 337800000.0,
       "volume_remain": 4,
       "volume_total": 4,
-      "escrow": 383760000.0
+      "escrow": 1351200000.0
     },
     "47875": {
-      "price": 122000000.0,
-      "volume_remain": 10,
+      "price": 114400000.0,
+      "volume_remain": 9,
       "volume_total": 12,
-      "escrow": 1220000000.0
+      "escrow": 1029600000.0
     },
     "52915": {
       "price": 99670000.0,
@@ -1208,23 +1148,11 @@
       "volume_total": 5,
       "escrow": 544000000.0
     },
-    "33453": {
-      "price": 27460000.0,
-      "volume_remain": 7,
-      "volume_total": 8,
-      "escrow": 192220000.0
-    },
     "40361": {
-      "price": 6766000.0,
+      "price": 6723000.0,
       "volume_remain": 19,
       "volume_total": 19,
-      "escrow": 128554000.0
-    },
-    "97957": {
-      "price": 85530000.0,
-      "volume_remain": 3,
-      "volume_total": 3,
-      "escrow": 256590000.0
+      "escrow": 127737000.0
     },
     "22107": {
       "price": 21550000.0,
@@ -1239,34 +1167,34 @@
       "escrow": 220500000.0
     },
     "28801": {
-      "price": 884400000.0,
+      "price": 882100000.0,
       "volume_remain": 1,
       "volume_total": 1,
-      "escrow": 884400000.0
+      "escrow": 882100000.0
     },
     "16056": {
-      "price": 91990000.0,
-      "volume_remain": 4,
+      "price": 65970000.0,
+      "volume_remain": 1,
       "volume_total": 4,
-      "escrow": 367960000.0
+      "escrow": 65970000.0
     },
     "14104": {
-      "price": 43950000.0,
-      "volume_remain": 3,
+      "price": 43330000.0,
+      "volume_remain": 2,
       "volume_total": 3,
-      "escrow": 131850000.0
+      "escrow": 86660000.0
     },
     "90469": {
       "price": 67820000.0,
-      "volume_remain": 28,
+      "volume_remain": 23,
       "volume_total": 28,
-      "escrow": 1898960000.0
+      "escrow": 1559860000.0
     },
     "37480": {
-      "price": 53590000.0,
-      "volume_remain": 6,
+      "price": 52780000.0,
+      "volume_remain": 5,
       "volume_total": 9,
-      "escrow": 321540000.0
+      "escrow": 263900000.0
     },
     "17546": {
       "price": 349100000.0,
@@ -1281,10 +1209,10 @@
       "escrow": 650370000.0
     },
     "57207": {
-      "price": 59370000.0,
+      "price": 57490000.0,
       "volume_remain": 3,
       "volume_total": 3,
-      "escrow": 178110000.0
+      "escrow": 172470000.0
     },
     "98430": {
       "price": 17180000.0,
@@ -1303,8 +1231,56 @@
       "volume_remain": 1,
       "volume_total": 1,
       "escrow": 139200000.0
+    },
+    "33453": {
+      "price": 27430000.0,
+      "volume_remain": 6,
+      "volume_total": 7,
+      "escrow": 164580000.0
+    },
+    "33949": {
+      "price": 156700000.0,
+      "volume_remain": 1,
+      "volume_total": 1,
+      "escrow": 156700000.0
+    },
+    "22111": {
+      "price": 44780000.0,
+      "volume_remain": 32,
+      "volume_total": 32,
+      "escrow": 1432960000.0
+    },
+    "57444": {
+      "price": 53980000.0,
+      "volume_remain": 4,
+      "volume_total": 4,
+      "escrow": 215920000.0
+    },
+    "28750": {
+      "price": 176100000.0,
+      "volume_remain": 2,
+      "volume_total": 4,
+      "escrow": 352200000.0
+    },
+    "52997": {
+      "price": 115900000.0,
+      "volume_remain": 3,
+      "volume_total": 3,
+      "escrow": 347700000.0
+    },
+    "13945": {
+      "price": 86970000.0,
+      "volume_remain": 13,
+      "volume_total": 14,
+      "escrow": 1130610000.0
+    },
+    "47839": {
+      "price": 170000000.0,
+      "volume_remain": 2,
+      "volume_total": 2,
+      "escrow": 340000000.0
     }
   },
-  "count": 218,
-  "total_escrow": 43152100000.01
+  "count": 215,
+  "total_escrow": 42499479000.0
 }

@@ -325,7 +325,7 @@ def run_local_retrospective(
         "worst_suggested_items": [x for x in reversed(all_items_ranked) if x["realized_pnl_m"] < 0][:15],
         "over_sized_timeout_items": over_sized_timeouts,
         "missed_opportunities_in_practice": sorted(all_missed, key=lambda x: x["realized_pnl_m"], reverse=True)[:20],
-        "unified_diff": _build_services_ledgers_diff(opt_profiles),
+        "unified_diff": _build_desk_config_diff(opt_profiles),
     }
     Path(f"{PROPOSALS_DIR}/latest.json").write_text(json.dumps(_sanitize_json(out_payload), indent=2), encoding="utf-8")
     return out_payload

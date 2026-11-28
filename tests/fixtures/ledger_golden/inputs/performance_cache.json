@@ -1,14 +1,12 @@
 {
   "kpis": {
-    "net_profit_30d": 9371327077.924032,
-    "trade_income_30d": 152860479621.87,
-    "trade_purchases_30d": 181994356222.63995,
-    "blended_margin": 6.130640896264244
+    "net_profit_30d": 9568264711.987879,
+    "trade_income_30d": 159545457972.97,
+    "trade_purchases_30d": 188103080222.63995,
+    "blended_margin": 5.997202824544791
   },
   "chart": {
     "labels": [
-      "10-28",
-      "10-29",
       "10-30",
       "10-31",
       "11-01",
@@ -36,11 +34,11 @@
       "11-23",
       "11-24",
       "11-25",
-      "11-26"
+      "11-26",
+      "11-27",
+      "11-28"
     ],
     "daily_profits": [
-      142643872.05,
-      197026659.89,
       274750804.5,
       43551163.08,
       313283225.0,
@@ -68,42 +66,52 @@
       -67092088.09,
       238669221.55,
       226581320.0,
-      31733786.25
+      47186916.75,
+      398295704.0,
+      -16616284.5
     ],
     "running_totals": [
-      142643872.05,
-      339670531.94,
-      614421336.44,
-      657972499.51,
-      971255724.51,
-      1740979056.01,
-      1798263768.91,
-      1909430923.31,
-      2245161442.54,
-      3736589872.28,
-      4197836737.21,
-      4299230034.5,
-      4432523269.57,
-      4482424783.62,
-      5038158911.87,
-      5203732417.87,
-      5404782426.62,
-      5927344669.28,
-      6315536079.95,
-      6631470060.5,
-      6638064168.8,
-      6979405500.94,
-      7180562792.41,
-      7514684904.41,
-      7997329431.16,
-      8937595354.22,
-      8870503266.12,
-      9109172487.67,
-      9335753807.67,
-      9367487593.92
+      274750804.5,
+      318301967.58,
+      631585192.58,
+      1401308524.08,
+      1458593236.98,
+      1569760391.37,
+      1905490910.6,
+      3396919340.34,
+      3858166205.27,
+      3959559502.57,
+      4092852737.63,
+      4142754251.68,
+      4698488379.93,
+      4864061885.93,
+      5065111894.68,
+      5587674137.34,
+      5975865548.02,
+      6291799528.57,
+      6298393636.87,
+      6639734969.0,
+      6840892260.47,
+      7175014372.47,
+      7657658899.22,
+      8597924822.28,
+      8530832734.19,
+      8769501955.74,
+      8996083275.74,
+      9043270192.49,
+      9441565896.49,
+      9424949611.99
     ]
   },
   "items": [
+    {
+      "type_id": 52242,
+      "name": "Zorya's Entropic Radiation Sink",
+      "qty_sold": 2,
+      "revenue": 3242000000.0,
+      "cost": 2425064999.9999995,
+      "profit": 667640900.0000005
+    },
     {
       "type_id": 92541,
       "name": "Capital Disintegrator Specialization",
@@ -121,14 +129,6 @@
       "profit": 422528525.0000007
     },
     {
-      "type_id": 25609,
-      "name": "Nanite Compound",
-      "qty_sold": 3317,
-      "revenue": 5379306000.0,
-      "cost": 4733789280.0,
-      "profit": 397799678.70000005
-    },
-    {
       "type_id": 56715,
       "name": "Cultural Semiosis Data",
       "qty_sold": 104,
@@ -137,12 +137,12 @@
       "profit": 393888177.0000011
     },
     {
-      "type_id": 52242,
-      "name": "Zorya's Entropic Radiation Sink",
-      "qty_sold": 1,
-      "revenue": 1693000000.0,
-      "cost": 1228109999.9999998,
-      "profit": 386927350.00000024
+      "type_id": 25609,
+      "name": "Nanite Compound",
+      "qty_sold": 3274,
+      "revenue": 5306206000.0,
+      "cost": 4669461280.0,
+      "profit": 392393933.70000005
     },
     {
       "type_id": 28799,
@@ -265,6 +265,14 @@
       "profit": 131098560.0
     },
     {
+      "type_id": 28750,
+      "name": "ORE Miner",
+      "qty_sold": 7,
+      "revenue": 1222700000.0,
+      "cost": 1038164999.9999998,
+      "profit": 128229665.00000021
+    },
+    {
       "type_id": 15891,
       "name": "Republic Fleet Warp Disruptor",
       "qty_sold": 15,
@@ -279,14 +287,6 @@
       "revenue": 1580622100.0,
       "cost": 1390947448.0,
       "profit": 116887004.29500008
-    },
-    {
-      "type_id": 24702,
-      "name": "Hurricane",
-      "qty_sold": 29,
-      "revenue": 1505680000.0,
-      "cost": 1324998400.0,
-      "profit": 111345036.0
     },
     {
       "type_id": 28811,
@@ -305,6 +305,14 @@
       "profit": 99584854.00000006
     },
     {
+      "type_id": 90469,
+      "name": "Unstable Modulated Strip Miner Mutaplasmid",
+      "qty_sold": 11,
+      "revenue": 787540000.0,
+      "cost": 653752499.9999999,
+      "profit": 97521283.00000009
+    },
+    {
       "type_id": 20171,
       "name": "Datacore - Hydromagnetic Physics",
       "qty_sold": 13468,
@@ -319,6 +327,14 @@
       "revenue": 611850000.0,
       "cost": 487223999.99999994,
       "profit": 96450307.50000006
+    },
+    {
+      "type_id": 24702,
+      "name": "Hurricane",
+      "qty_sold": 24,
+      "revenue": 1246080000.0,
+      "cost": 1096550400.0,
+      "profit": 92147616.0
     },
     {
       "type_id": 11558,
@@ -353,20 +369,28 @@
       "profit": 89597738.65499994
     },
     {
-      "type_id": 90469,
-      "name": "Unstable Modulated Strip Miner Mutaplasmid",
-      "qty_sold": 6,
-      "revenue": 448440000.0,
-      "cost": 339488999.99999994,
-      "profit": 88300338.00000004
+      "type_id": 13970,
+      "name": "True Sansha EM Armor Hardener",
+      "qty_sold": 9,
+      "revenue": 176080000.0,
+      "cost": 79858304.99999999,
+      "profit": 88113211.00000001
     },
     {
-      "type_id": 28750,
-      "name": "ORE Miner",
-      "qty_sold": 5,
-      "revenue": 870500000.0,
-      "cost": 746312999.9999999,
-      "profit": 84100475.00000015
+      "type_id": 19038,
+      "name": "Core X-Type Large Armor Repairer",
+      "qty_sold": 9,
+      "revenue": 3101500000.0,
+      "cost": 2870581499.9999995,
+      "profit": 88094425.00000054
+    },
+    {
+      "type_id": 25530,
+      "name": "Neurotoxin Recovery",
+      "qty_sold": 9,
+      "revenue": 885010000.0,
+      "cost": 756483599.9999999,
+      "profit": 87771689.50000013
     },
     {
       "type_id": 3095,
@@ -383,14 +407,6 @@
       "revenue": 1081026040.0,
       "cost": 951302915.1999999,
       "profit": 79941875.65799999
-    },
-    {
-      "type_id": 24700,
-      "name": "Myrmidon",
-      "qty_sold": 20,
-      "revenue": 1049400000.0,
-      "cost": 923472000.0,
-      "profit": 77603130.0
     },
     {
       "type_id": 37298,
@@ -497,14 +513,6 @@
       "profit": 54571266.50000009
     },
     {
-      "type_id": 16056,
-      "name": "Republic Fleet 720mm Howitzer Artillery",
-      "qty_sold": 3,
-      "revenue": 276030000.0,
-      "cost": 209844000.0,
-      "profit": 53474818.5
-    },
-    {
       "type_id": 13969,
       "name": "Dread Guristas Multispectrum Shield Hardener",
       "qty_sold": 13,
@@ -529,36 +537,12 @@
       "profit": 51591306.24000001
     },
     {
-      "type_id": 13970,
-      "name": "True Sansha EM Armor Hardener",
-      "qty_sold": 4,
-      "revenue": 90680000.0,
-      "cost": 35492579.99999999,
-      "profit": 51011606.00000001
-    },
-    {
-      "type_id": 25530,
-      "name": "Neurotoxin Recovery",
-      "qty_sold": 5,
-      "revenue": 493050000.0,
-      "cost": 421909049.99999994,
-      "profit": 48435997.500000075
-    },
-    {
       "type_id": 41504,
       "name": "Capital Ancillary Shield Booster",
       "qty_sold": 9,
       "revenue": 652140000.0,
       "cost": 573883200.0,
       "profit": 48225753.0
-    },
-    {
-      "type_id": 53705,
-      "name": "Mid-grade Nirvana Beta",
-      "qty_sold": 4,
-      "revenue": 640000000.0,
-      "cost": 563200000.0,
-      "profit": 47328000.0
     },
     {
       "type_id": 47902,
@@ -585,14 +569,6 @@
       "profit": 46685943.50000009
     },
     {
-      "type_id": 17887,
-      "name": "Oxygen Isotopes",
-      "qty_sold": 1005691,
-      "revenue": 601302648.9,
-      "cost": 529146331.03199995,
-      "profit": 44466330.88615502
-    },
-    {
       "type_id": 37295,
       "name": "XL Cruise Missile Launcher II",
       "qty_sold": 3,
@@ -609,20 +585,20 @@
       "profit": 42489994.691600025
     },
     {
-      "type_id": 19038,
-      "name": "Core X-Type Large Armor Repairer",
-      "qty_sold": 2,
-      "revenue": 691400000.0,
-      "cost": 617270999.9999999,
-      "profit": 42290030.00000012
-    },
-    {
       "type_id": 3140,
       "name": "Zainou 'Deadeye' Rapid Launch RL-1006",
       "qty_sold": 1,
       "revenue": 591700000.0,
       "cost": 522197999.99999994,
       "profit": 42254215.00000006
+    },
+    {
+      "type_id": 16056,
+      "name": "Republic Fleet 720mm Howitzer Artillery",
+      "qty_sold": 6,
+      "revenue": 473940000.0,
+      "cost": 411034950.0,
+      "profit": 41080113.00000003
     },
     {
       "type_id": 52226,
@@ -817,12 +793,12 @@
       "profit": 26289745.00000012
     },
     {
-      "type_id": 13965,
-      "name": "Dread Guristas EM Shield Hardener",
-      "qty_sold": 10,
-      "revenue": 245640000.0,
-      "cost": 209904299.99999997,
-      "profit": 24423978.000000037
+      "type_id": 37480,
+      "name": "Bifrost",
+      "qty_sold": 4,
+      "revenue": 213550000.0,
+      "cost": 179734199.99999997,
+      "profit": 23981822.50000003
     },
     {
       "type_id": 19281,
@@ -863,6 +839,14 @@
       "revenue": 203560000.0,
       "cost": 172769549.99999997,
       "profit": 21416512.00000003
+    },
+    {
+      "type_id": 13965,
+      "name": "Dread Guristas EM Shield Hardener",
+      "qty_sold": 11,
+      "revenue": 263810000.0,
+      "cost": 230868599.99999997,
+      "profit": 20792949.50000004
     },
     {
       "type_id": 42207,
@@ -937,20 +921,20 @@
       "profit": 18684206.99999997
     },
     {
-      "type_id": 37480,
-      "name": "Bifrost",
-      "qty_sold": 3,
-      "revenue": 160770000.0,
-      "cost": 134800649.99999997,
-      "profit": 18565891.500000022
-    },
-    {
       "type_id": 33360,
       "name": "Terahertz Metamaterials",
       "qty_sold": 18836,
       "revenue": 245626980.0,
       "cost": 216151742.4,
       "profit": 18164115.170999993
+    },
+    {
+      "type_id": 37452,
+      "name": "ORE Ice Mining Laser",
+      "qty_sold": 8,
+      "revenue": 478560000.0,
+      "cost": 438742799.99999994,
+      "profit": 17779512.00000006
     },
     {
       "type_id": 18989,
@@ -985,6 +969,22 @@
       "profit": 17340826.500000026
     },
     {
+      "type_id": 22119,
+      "name": "Mid-grade Amulet Alpha",
+      "qty_sold": 5,
+      "revenue": 204530000.0,
+      "cost": 177925199.99999997,
+      "profit": 17186193.50000003
+    },
+    {
+      "type_id": 33973,
+      "name": "Low-grade Virtue Delta",
+      "qty_sold": 1,
+      "revenue": 204800000.0,
+      "cost": 178588499.99999997,
+      "profit": 16780460.00000003
+    },
+    {
       "type_id": 626,
       "name": "Vexor",
       "qty_sold": 20,
@@ -1015,6 +1015,22 @@
       "revenue": 256092000.0,
       "cost": 228511875.0,
       "profit": 15787088.4
+    },
+    {
+      "type_id": 97957,
+      "name": "Imperial Navy Warp Disruptor",
+      "qty_sold": 3,
+      "revenue": 256590000.0,
+      "cost": 229320899.99999994,
+      "profit": 15453130.50000006
+    },
+    {
+      "type_id": 33985,
+      "name": "Prototype Hyperspatial Accelerator",
+      "qty_sold": 13,
+      "revenue": 902120000.0,
+      "cost": 846330600.0,
+      "profit": 14246774.000000045
     },
     {
       "type_id": 45590,
@@ -1113,6 +1129,14 @@
       "profit": 11624940.0
     },
     {
+      "type_id": 48430,
+      "name": "Unstable Small Cap Battery Mutaplasmid",
+      "qty_sold": 7,
+      "revenue": 163450000.0,
+      "cost": 144498899.99999997,
+      "profit": 11424227.500000026
+    },
+    {
       "type_id": 641,
       "name": "Megathron",
       "qty_sold": 1,
@@ -1143,14 +1167,6 @@
       "revenue": 211920000.0,
       "cost": 192799199.99999997,
       "profit": 9361884.00000003
-    },
-    {
-      "type_id": 56716,
-      "name": "Protective Equipment Patterns",
-      "qty_sold": 1,
-      "revenue": 74410000.0,
-      "cost": 61928099.99999999,
-      "profit": 9055319.500000007
     },
     {
       "type_id": 20423,
@@ -1201,36 +1217,12 @@
       "profit": 7466323.000000015
     },
     {
-      "type_id": 22119,
-      "name": "Mid-grade Amulet Alpha",
-      "qty_sold": 2,
-      "revenue": 75980000.0,
-      "cost": 65706899.99999999,
-      "profit": 6774221.000000007
-    },
-    {
       "type_id": 16671,
       "name": "Titanium Carbide",
       "qty_sold": 1000208,
       "revenue": 89988713.75999999,
       "cost": 79190068.1088,
       "profit": 6654665.382552003
-    },
-    {
-      "type_id": 47875,
-      "name": "Large Disintegrator Specialization",
-      "qty_sold": 2,
-      "revenue": 244000000.0,
-      "cost": 226124999.99999997,
-      "profit": 6638800.00000003
-    },
-    {
-      "type_id": 14100,
-      "name": "Domination Tracking Enhancer",
-      "qty_sold": 3,
-      "revenue": 130230000.0,
-      "cost": 117826199.99999997,
-      "profit": 6406708.500000022
     },
     {
       "type_id": 25602,
@@ -1311,6 +1303,14 @@
       "revenue": 215950000.0,
       "cost": 200407049.99999997,
       "profit": 5598452.500000022
+    },
+    {
+      "type_id": 14100,
+      "name": "Domination Tracking Enhancer",
+      "qty_sold": 7,
+      "revenue": 293950000.0,
+      "cost": 274927799.99999994,
+      "profit": 5485802.500000052
     },
     {
       "type_id": 20212,
@@ -1417,12 +1417,36 @@
       "profit": 3860110.500000015
     },
     {
+      "type_id": 14104,
+      "name": "Shadow Serpentis 100MN Afterburner",
+      "qty_sold": 2,
+      "revenue": 87380000.0,
+      "cost": 79535699.99999999,
+      "profit": 3820451.000000015
+    },
+    {
+      "type_id": 33453,
+      "name": "Dread Guristas Rapid Heavy Missile Launcher",
+      "qty_sold": 2,
+      "revenue": 54890000.0,
+      "cost": 48641999.99999999,
+      "profit": 3720315.5000000075
+    },
+    {
       "type_id": 25599,
       "name": "Charred Micro Circuit",
       "qty_sold": 78241,
       "revenue": 46623061.8,
       "cost": 41028294.384,
       "profit": 3447775.4201099947
+    },
+    {
+      "type_id": 13945,
+      "name": "Shadow Serpentis Magnetic Field Stabilizer",
+      "qty_sold": 1,
+      "revenue": 86970000.0,
+      "cost": 79807049.99999999,
+      "profit": 3157981.500000015
     },
     {
       "type_id": 60472,
@@ -1439,6 +1463,22 @@
       "revenue": 139680000.0,
       "cost": 130398749.99999997,
       "profit": 2848986.0000000224
+    },
+    {
+      "type_id": 47875,
+      "name": "Large Disintegrator Specialization",
+      "qty_sold": 3,
+      "revenue": 358400000.0,
+      "cost": 339187499.99999994,
+      "profit": 2708180.0000000447
+    },
+    {
+      "type_id": 27186,
+      "name": "Poteque 'Prospector' Astrometric Pinpointing AP-606",
+      "qty_sold": 1,
+      "revenue": 29420000.0,
+      "cost": 25617449.999999996,
+      "profit": 2447759.0000000037
     },
     {
       "type_id": 19187,
@@ -1465,14 +1505,6 @@
       "profit": 2347861.0000000037
     },
     {
-      "type_id": 14104,
-      "name": "Shadow Serpentis 100MN Afterburner",
-      "qty_sold": 1,
-      "revenue": 44050000.0,
-      "cost": 39767849.99999999,
-      "profit": 2253647.5000000075
-    },
-    {
       "type_id": 13980,
       "name": "Dark Blood Kinetic Armor Hardener",
       "qty_sold": 3,
@@ -1487,14 +1519,6 @@
       "revenue": 25843404.0,
       "cost": 22742195.52,
       "profit": 1911119.7258
-    },
-    {
-      "type_id": 33453,
-      "name": "Dread Guristas Rapid Heavy Missile Launcher",
-      "qty_sold": 1,
-      "revenue": 27460000.0,
-      "cost": 24320999.999999996,
-      "profit": 1874467.0000000037
     },
     {
       "type_id": 91857,
@@ -1585,14 +1609,6 @@
       "profit": 370164.85950000025
     },
     {
-      "type_id": 33985,
-      "name": "Prototype Hyperspatial Accelerator",
-      "qty_sold": 5,
-      "revenue": 354200000.0,
-      "cost": 337780500.0,
-      "profit": 108590.0
-    },
-    {
       "type_id": 14146,
       "name": "True Sansha Capacitor Power Relay",
       "qty_sold": 10,
@@ -1601,20 +1617,12 @@
       "profit": -719545.9999999255
     },
     {
-      "type_id": 17895,
-      "name": "High-Tech Manufacturing Tools",
-      "qty_sold": 17,
-      "revenue": 55709000.0,
-      "cost": 56004629.99999999,
-      "profit": -2861029.4499999937
-    },
-    {
-      "type_id": 14136,
-      "name": "True Sansha Power Diagnostic System",
-      "qty_sold": 2,
-      "revenue": 47960000.0,
-      "cost": 48641999.99999999,
-      "profit": -2890557.9999999925
+      "type_id": 47258,
+      "name": "Shadow Serpentis Assault Damage Control",
+      "qty_sold": 1,
+      "revenue": 22020000.0,
+      "cost": 22692899.999999996,
+      "profit": -1686920.9999999963
     },
     {
       "type_id": 47891,
@@ -1721,6 +1729,14 @@
       "profit": -10894729.999999717
     },
     {
+      "type_id": 14136,
+      "name": "True Sansha Power Diagnostic System",
+      "qty_sold": 8,
+      "revenue": 191840000.0,
+      "cost": 194567999.99999997,
+      "profit": -11562231.99999997
+    },
+    {
       "type_id": 19227,
       "name": "Pithum A-Type Thermal Shield Amplifier",
       "qty_sold": 9,
@@ -1743,6 +1759,14 @@
       "revenue": 509600000.0,
       "cost": 503705999.99999994,
       "profit": -17573079.99999994
+    },
+    {
+      "type_id": 97956,
+      "name": "Imperial Navy Warp Scrambler",
+      "qty_sold": 4,
+      "revenue": 311960000.0,
+      "cost": 324695399.99999994,
+      "profit": -27101157.99999994
     },
     {
       "type_id": 42206,
@@ -1777,6 +1801,14 @@
       "profit": -36723374.999999955
     },
     {
+      "type_id": 18879,
+      "name": "Centum A-Type Kinetic Energized Membrane",
+      "qty_sold": 5,
+      "revenue": 228700000.0,
+      "cost": 258435749.99999994,
+      "profit": -40267384.99999996
+    },
+    {
       "type_id": 47700,
       "name": "Unstable Stasis Webifier Mutaplasmid",
       "qty_sold": 5,
@@ -1791,6 +1823,14 @@
       "revenue": 897500000.0,
       "cost": 913745999.9999999,
       "profit": -57575874.99999988
+    },
+    {
+      "type_id": 19149,
+      "name": "Pithum B-Type Medium Remote Shield Booster",
+      "qty_sold": 26,
+      "revenue": 1090180000.0,
+      "cost": 1100967449.9999998,
+      "profit": -60990238.99999978
     },
     {
       "type_id": 18831,
@@ -1809,5 +1849,5 @@
       "profit": -181540810.4999995
     }
   ],
-  "last_sync": "2026-11-26 22:57:39 UTC"
+  "last_sync": "2026-11-28 18:59:22 UTC"
 }

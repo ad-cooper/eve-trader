@@ -5,7 +5,6 @@ Slices DuckDB & SQLite FIRST, switches DB paths/connections, then calls load_mar
 and run_waterfall() for v1 and v2.
 """
 from __future__ import annotations
-import constants
 import datetime
 import duckdb
 import json
@@ -20,12 +19,12 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from contextlib import contextmanager
+import constants
 import services.analytics_db as analytics_db
-
 import scripts.generate_ledgers as gen_led
 import services.exclusions as bl_mod
 import services.sde as sde_mod
-import services.strategy_versions as strat_mod
+import services.storage
 
 FIXTURE_DIR = ROOT / "tests" / "fixtures" / "ledger_golden"
 FIXED_SNAPSHOT = datetime.datetime(2026, 11, 26, 11, 30, 0, tzinfo=datetime.timezone.utc)
@@ -323,9 +322,8 @@ def main(history_days: int = 195) -> None:
 
     orig_analytics_conn = analytics_db.open_analytics_connection
     orig_gen_conn = getattr(gen_led, "open_analytics_connection", None)
-    orig_read_json = gen_led.read_json
-    orig_load_bl = gen_led.load_active_blacklist
-    orig_get_ver_out_dir = strat_mod.get_version_output_dir
+    orig_read_json = services.storage.read_json
+    orig_load_bl = services.exclusions.load_active_blacklist
 
     def _fixture_read_json(path, default=None):
         p = str(path)
