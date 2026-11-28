@@ -301,7 +301,7 @@ def v2_select_desk_candidates(
         candidates["swing_score"] = (
             candidates["dump_freq_pct"]
             * effective_edge
-            * (1.0 + deployable_m.clip(lower=0.0).map(math.log1p))
+            * (1.0 + (deployable_m.clip(lower=0.0) * (effective_edge / 100.0)).map(math.log1p))
         )
     else:
         elast_w = scfg.profit_velocity_elasticity_weight
@@ -438,11 +438,13 @@ def v2_evaluate_sell_collision(
     active_qty = sum(o["volume_remain"] for o in active_orders)
     is_undercut = bool(lowest_ask and lowest_ask < (min_active_price - eve_tick(lowest_ask)))
 
+    days_held = float((hold_meta or {}).get("days_held", 0.0))
     if (
         is_undercut
         and ask_days_of_supply is not None
         and ask_days_of_supply < 0.35
         and supply_class in ("LP_FACTION", "FARMED_RNG")
+        and days_held <= 7.0
     ):
         return (
             "HOLD WALL (THIN LOWBALL)",
