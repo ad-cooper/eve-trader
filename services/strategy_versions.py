@@ -217,7 +217,7 @@ def v2_select_desk_candidates(
     V2 candidate selection driven by fundamental supply elasticity & natural cycle length:
       - Evergreen favors fast-restocking MANUFACTURED items with cap-filling net velocity.
       - Tactical favors lumpy LP_FACTION & high-dump FARMED_RNG swings (5-10d cycle).
-      - Hold favors inelastic FARMED_RNG & LP_FACTION cyclical troughs (10-21d cycle).
+      - Hold favors stabilizing FARMED_RNG & LP_FACTION cyclical troughs (10-21d cycle).
     """
     cfg = Desk.get_desk_profile(desk_type)
     scfg = cfg.selection
@@ -232,6 +232,12 @@ def v2_select_desk_candidates(
     spread_or_swing = (df["avg_spread_30d"] >= cfg.min_spread_pct) | (
         (desk_type in ("tactical", "hold")) & (swing_amp_30d >= scfg.swing_amp_min_pct)
     )
+    price_7d = (
+        df["price_m_7d"].fillna(df["price_m_30d"])
+        if "price_m_7d" in df.columns
+        else df["price_m_30d"]
+    )
+    trend_ratio_7d = (price_7d / df["price_m_30d"].replace(0, float("nan"))).fillna(1.0)
     desk_mask = (
         df[cfg.price_col].between(cfg.min_price_m, cfg.max_price_m)
         & (df["daily_turnover_m"] >= cfg.min_turnover_m)
@@ -251,12 +257,14 @@ def v2_select_desk_candidates(
         desk_mask &= (
             (df["daily_vol_30d"] >= cfg.min_daily_vol)
             & (active_days >= 20)
-            & ((s_class == "MANUFACTURED") | (df["daily_turnover_m"] >= scfg.turnover_archetype_floor_m))
+            & (trend_ratio_7d >= scfg.dip_ratio_7d_30d)
+            & ((s_class == "MANUFACTURED") | ((df["daily_turnover_m"] >= scfg.turnover_archetype_floor_m * 2.5) & (active_days >= 24)))
         )
     elif desk_type == "tactical":
         desk_mask &= (
             (df["daily_vol_30d"] >= scfg.tactical_min_daily_vol)
             & (active_days >= 15)
+            & (trend_ratio_7d >= scfg.dip_ratio_7d_30d)
             & (df["dump_freq_pct"] >= max(scfg.min_dump_freq_floor_pct, cfg.min_dump_freq_pct - scfg.dump_freq_floor_offset_pct))
             & (s_class.isin(["LP_FACTION", "FARMED_RNG"]) | (df["dump_freq_pct"] >= scfg.non_archetype_min_dump_freq_pct))
         )
@@ -272,6 +280,7 @@ def v2_select_desk_candidates(
         desk_mask &= (
             (df["daily_vol_30d"] >= scfg.hold_min_daily_vol)
             & (active_days >= scfg.hold_min_active_days)
+            & (trend_ratio_7d >= 0.88)
             & (inelastic_hold | deep_mfg_hold)
         )
 
@@ -290,7 +299,7 @@ def v2_select_desk_candidates(
             ((candidates["price_m_180d"] * scfg.hold_target_vwap180_mult) - candidates["price_m_30d"])
             / candidates["price_m_30d"]
             * 100.0
-        )
+        ).clip(lower=0.0, upper=40.0)
         inelastic_bonus = 1.0 + (1.0 - candidates["supply_elasticity"])
         candidates["upside_pct"] = (
             raw_upside
@@ -355,28 +364,25 @@ def v2_evaluate_order_action(
 ) -> tuple[str, str]:
     """
     Evaluates whether an active order is winning, viable to bump, or needs cancellation,
-    holding firm through thin lowballs on inelastic supply when margin clears cancel_floor.
+    enforcing live_ask underwater protection even when ask supply is thin.
     """
     cfg = Desk.get_desk_profile(desk_type)
     min_margin = cfg.live_min_margin
     cancel_floor = cfg.cancel_floor
 
-    if (
+    is_thin_inelastic = (
         ask_days_of_supply is not None
         and ask_days_of_supply < 0.40
         and supply_class in ("LP_FACTION", "FARMED_RNG")
-        and csv_sell > 0
-    ):
-        base_margin = calc_projected_margin(my_price, csv_sell)
-        if base_margin >= cancel_floor:
-            if not top_buy or top_buy <= 0:
-                return "PATIENT", "AWAITING QUOTE"
-            if my_price >= (top_buy - 0.01):
-                return "TOP_BOOK", f"TOP BID (THIN SUPPLY {ask_days_of_supply:.2f}d)"
-            return "PATIENT", f"HOLD THIN SUPPLY ({ask_days_of_supply:.2f}d ASK)"
-
-    if desk_type in ("evergreen", "tactical") and live_ask and float(live_ask) > 0:
-        effective_sell = min(t_sell, float(live_ask))
+    )
+    if live_ask and float(live_ask) > 0:
+        live_margin = calc_projected_margin(my_price, float(live_ask))
+        if live_margin < 0.0:
+            return "CANCEL_OVERPRICED", f"UNDERWATER VS LIVE ASK ({live_margin:.1f}% - CANCEL)"
+        if not is_thin_inelastic:
+            effective_sell = min(t_sell, float(live_ask))
+        else:
+            effective_sell = t_sell
     else:
         effective_sell = t_sell
 
