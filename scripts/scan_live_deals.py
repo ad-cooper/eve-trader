@@ -24,7 +24,7 @@ def get_candidate_universe(scan_limit: int = 1200) -> dict[int, dict]:
     candidates: dict[int, dict] = {}
     rows = []
     try:
-        with open_analytics_connection(read_only=True, attach_sde=False) as con:
+        with open_analytics_connection(read_only=True, attach_sde=True) as con:
             rows = con.execute(f"""
                 WITH stats AS (
                     SELECT

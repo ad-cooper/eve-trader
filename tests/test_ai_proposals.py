@@ -1,7 +1,9 @@
+import ast
 import json
 from pathlib import Path
-from services.retrospective import autopilot
 
+from services.retrospective import autopilot
+import services.retrospective.autopilot as autopilot
 
 def test_stage1_updates_target_desk_config_not_ledgers(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
@@ -140,3 +142,67 @@ def test_sell_collision_aged_inventory_bypasses_hold_wall():
         supply_class='LP_FACTION',
     )
     assert col['action'] != 'HOLD_HANGAR'
+
+def test_nested_profile_helpers_and_stage1_source_patching():
+    base_tac = autopilot.DESK_PROFILES["tactical"]
+
+    swing_path = "selection.swing_amp_min_pct"
+    pricing_path = "pricing.sell_stabilized_weight"
+
+    orig_swing = autopilot._get_profile_attr(base_tac, swing_path)
+    orig_pricing = autopilot._get_profile_attr(base_tac, pricing_path)
+
+    next_swing = orig_swing + 4.5
+    next_pricing = round(orig_pricing + 0.15 if orig_pricing < 0.8 else orig_pricing - 0.15, 2)
+
+    updated_tac = autopilot._set_profile_attr(base_tac, swing_path, next_swing)
+    updated_tac = autopilot._set_profile_attr(updated_tac, pricing_path, next_pricing)
+
+    assert autopilot._get_profile_attr(updated_tac, swing_path) == next_swing
+    assert autopilot._get_profile_attr(updated_tac, pricing_path) == next_pricing
+    assert autopilot._get_profile_attr(base_tac, swing_path) == orig_swing
+    assert autopilot._get_profile_attr(base_tac, pricing_path) == orig_pricing
+
+    sample_src = (
+        "DESK_PROFILES = {\n"
+        '    "tactical": DeskProfile(\n'
+        '        name="Tactical",\n'
+        "        min_dump_freq_pct=35.0,\n"
+        "        selection=DeskSelectionConfig(\n"
+        f"            swing_amp_min_pct={orig_swing},\n"
+        "        ),\n"
+        "        pricing=DeskPricingConfig(\n"
+        f"            sell_stabilized_weight={orig_pricing},\n"
+        "        ),\n"
+        "    ),\n"
+        "}\n"
+    )
+
+    patched_src, applied = autopilot._apply_approved_stage1_to_desk_config(
+        sample_src,
+        [
+            {
+                "desk": "tactical",
+                "parameter": swing_path,
+                "current_value": orig_swing,
+                "proposed_value": next_swing,
+                "rationale": "Test nested selection update",
+            },
+            {
+                "desk": "tactical",
+                "parameter": pricing_path,
+                "current_value": orig_pricing,
+                "proposed_value": next_pricing,
+                "rationale": "Test nested pricing update",
+            },
+        ],
+    )
+
+    assert len(applied) == 2
+    assert applied[0]["old_value"] == orig_swing
+    assert applied[0]["new_value"] == next_swing
+    assert applied[1]["old_value"] == orig_pricing
+    assert applied[1]["new_value"] == next_pricing
+    assert f"swing_amp_min_pct={next_swing}" in patched_src
+    assert f"sell_stabilized_weight={next_pricing}" in patched_src
+    ast.parse(patched_src)

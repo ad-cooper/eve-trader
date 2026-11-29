@@ -13,6 +13,9 @@ from constants import (
 )
 from services.exclusions import load_active_blacklist
 from services.desk_config import (
+    _get_profile_attr,
+    _replace_desk_paths_in_source,
+    _set_profile_attr,
     DESK_PROFILES
 )
 from services.ledgers import (
@@ -48,36 +51,41 @@ def _sanitize_json(obj):
         return val
     return obj
 
-
 def _optimize_desk_profiles(
     checkpoints: list[tuple],
     total_budget: float,
 ) -> tuple[dict[str, DeskProfile], list[dict]]:
     """
-    Runs a local coordinate search over DeskProfile tolerances using walk-forward realized ISK profit,
-    strictly respecting all tests/test_strategy_engines.py invariants.
+    Runs a local coordinate search over DeskProfile and nested sub-config parameters
+    using walk-forward realized ISK profit, respecting strategy invariants.
     """
     best_profiles = dict(DESK_PROFILES)
 
     search_space = {
         "hold": {
             "min_margin": [14.0, 16.0, 18.0, 20.0],
-            "min_turnover_m": [10.0, 15.0, 20.0],
-            "max_vwap_ratio_180d": [0.90, 0.92, 0.94],
-            "vol_pct": [0.06, 0.08, 0.10],
+            "min_turnover_m": [8.0, 10.0, 15.0, 20.0],
+            "max_vwap_ratio_180d": [0.85, 0.88, 0.90],
+            "vol_pct": [0.04, 0.05, 0.06],
+            "selection.hold_target_vwap180_mult": [0.94, 0.96, 0.98],
         },
         "tactical": {
-            "min_margin": [6.5, 7.5, 9.0],
-            "min_turnover_m": [25.0, 35.0, 45.0, 60.0],
-            "min_spread_pct": [13.5, 15.0, 17.0],
-            "min_dump_freq_pct": [25.0, 30.0, 35.0],
-            "vol_pct": [0.15, 0.20, 0.25],
+            "min_margin": [6.5, 7.5, 9.0, 10.5],
+            "cancel_floor": [1.5, 2.5, 3.5],
+            "min_turnover_m": [20.0, 25.0, 35.0, 45.0, 60.0],
+            "min_spread_pct": [12.0, 13.5, 15.0, 17.0],
+            "min_dump_freq_pct": [20.0, 25.0, 30.0, 35.0],
+            "vol_pct": [0.12, 0.15, 0.20, 0.25],
+            "selection.swing_amp_min_pct": [10.0, 14.0, 18.0],
         },
         "evergreen": {
-            "min_margin": [5.0, 6.0, 7.0],
-            "min_turnover_m": [45.0, 60.0, 80.0],
-            "min_spread_pct": [12.0, 13.5, 15.0],
-            "vol_pct": [0.18, 0.22, 0.26],
+            "min_margin": [4.5, 5.0, 6.0, 7.0],
+            "cancel_floor": [1.5, 2.0, 3.0],
+            "min_turnover_m": [35.0, 45.0, 60.0, 80.0],
+            "min_spread_pct": [10.0, 12.0, 13.5, 15.0],
+            "min_dump_freq_pct": [35.0, 45.0, 55.0],
+            "vol_pct": [0.15, 0.18, 0.22, 0.26],
+            "selection.profit_velocity_elasticity_weight": [0.15, 0.30, 0.45],
         },
     }
 
@@ -93,16 +101,27 @@ def _optimize_desk_profiles(
     change_log: list[dict] = []
 
     for desk in DESK_ORDER:
-        for param_name, grid in search_space[desk].items():
-            orig_val = getattr(best_profiles[desk], param_name)
+        for param_path, grid in search_space[desk].items():
+            orig_val = _get_profile_attr(best_profiles[desk], param_path)
             best_param_val = orig_val
             for val in grid:
                 if val == orig_val:
                     continue
-                updates = {param_name: val}
-                if param_name == "min_margin":
-                    updates["live_min_margin"] = max(best_profiles[desk].cancel_floor + 0.5, val)
-                trial_cfg = dataclasses.replace(best_profiles[desk], **updates)
+                cur_cfg = best_profiles[desk]
+
+                if param_path == "cancel_floor":
+                    max_allowed_floor = max(0.5, min(cur_cfg.live_min_margin, cur_cfg.min_margin) - 0.5)
+                    if val > max_allowed_floor:
+                        continue
+
+                trial_cfg = _set_profile_attr(cur_cfg, param_path, val)
+                if param_path == "min_margin":
+                    trial_cfg = _set_profile_attr(
+                        trial_cfg,
+                        "live_min_margin",
+                        max(trial_cfg.cancel_floor + 0.5, float(val)),
+                    )
+
                 trial_profiles = {**best_profiles, desk: trial_cfg}
                 trial_score = score_profiles(trial_profiles)
                 min_gain = max(15.0, abs(best_score) * 0.02)
@@ -114,7 +133,7 @@ def _optimize_desk_profiles(
             if best_param_val != orig_val:
                 change_log.append({
                     "desk": desk,
-                    "parameter": param_name,
+                    "parameter": param_path,
                     "current_value": orig_val,
                     "proposed_value": best_param_val,
                     "portfolio_pnl_after_m": round(best_score, 2),
@@ -125,35 +144,28 @@ def _optimize_desk_profiles(
 def _build_desk_config_diff(optimized_profiles: dict[str, DeskProfile]) -> str:
     """Generates a line-accurate unified diff against services/desk_config.py."""
     import difflib
+    from pathlib import Path
 
-    if not DESK_CONFIG_PATH.exists():
+    cfg_path = Path(DESK_CONFIG_PATH)
+    if not cfg_path.exists():
         return ""
 
-    orig_lines = DESK_CONFIG_PATH.read_text(encoding="utf-8").splitlines(keepends=True)
-    new_lines = list(orig_lines)
+    orig_src = cfg_path.read_text(encoding="utf-8")
+    patched_src = orig_src
 
-    current_desk = None
-    for idx, line in enumerate(new_lines):
-        stripped = line.strip()
-        for d in DESK_ORDER:
-            if stripped.startswith(f'"{d}": DeskProfile('):
-                current_desk = d
-                break
-        if stripped == "),":
-            current_desk = None
-
-        if current_desk and current_desk in optimized_profiles:
-            cfg = optimized_profiles[current_desk]
-            for field_name in TUNABLE_PROFILE_FIELDS:
-                prefix = f"        {field_name}="
-                if line.startswith(prefix):
-                    val = getattr(cfg, field_name)
-                    new_lines[idx] = f"{prefix}{val},\n"
+    for desk in DESK_ORDER:
+        if desk in optimized_profiles:
+            patched_src = _replace_desk_paths_in_source(
+                patched_src,
+                desk,
+                optimized_profiles[desk],
+                TUNABLE_PROFILE_FIELDS,
+            )
 
     return "".join(
         difflib.unified_diff(
-            orig_lines,
-            new_lines,
+            orig_src.splitlines(keepends=True),
+            patched_src.splitlines(keepends=True),
             fromfile="a/services/desk_config.py",
             tofile="b/services/desk_config.py",
         )

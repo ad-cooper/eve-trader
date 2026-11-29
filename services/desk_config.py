@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import ast
+import dataclasses
 from dataclasses import dataclass, field
 
 BUDGET_FILL_STOP_RATIO: float = 0.995
@@ -222,3 +224,90 @@ class UniverseQueryConfig:
     default_bid_share_30d: float = 0.35
 
 UNIVERSE_QUERY_CONFIG = UniverseQueryConfig()
+
+
+# Help AI Optimizer query desk profile object using AST
+def _get_profile_attr(cfg: DeskProfile, path: str):
+    cur = cfg
+    for part in path.split("."):
+        cur = getattr(cur, part)
+    return cur
+
+
+def _set_profile_attr(cfg: DeskProfile, path: str, value) -> DeskProfile:
+    parts = path.split(".")
+    if len(parts) == 1:
+        return dataclasses.replace(cfg, **{parts[0]: value})
+    head, tail = parts[0], ".".join(parts[1:])
+    return dataclasses.replace(cfg, **{head: _set_profile_attr(getattr(cfg, head), tail, value)})
+
+
+def _replace_desk_paths_in_source(
+    src: str,
+    desk: str,
+    profile_cfg: DeskProfile,
+    paths: set[str] | tuple[str, ...] | list[str],
+) -> str:
+    """Replaces keyword argument values inside `DESK_PROFILES[desk]` for dotted paths."""
+    tree = ast.parse(src)
+    lines = src.splitlines(keepends=True)
+    # Map (line_no_1based, col_offset) -> replacement literal string
+    replacements: dict[tuple[int, int], tuple[int, int, str]] = {}
+
+    def _walk_call(call_node: ast.Call, prefix: str) -> None:
+        for kw in call_node.keywords:
+            if kw.arg is None:
+                continue
+            full_path = f"{prefix}.{kw.arg}" if prefix else kw.arg
+            if isinstance(kw.value, ast.Call):
+                _walk_call(kw.value, full_path)
+            if full_path in paths:
+                val = _get_profile_attr(profile_cfg, full_path)
+                val_node = kw.value
+                # Preserve leading '-' if present on ast.UnaryOp(ast.USub(), Constant)
+                if (
+                    isinstance(val_node, ast.UnaryOp)
+                    and isinstance(val_node.op, ast.USub)
+                    and isinstance(val_node.operand, ast.Constant)
+                ):
+                    start_line = val_node.operand.lineno
+                    start_col = val_node.operand.col_offset
+                    end_line = val_node.operand.end_lineno
+                    end_col = val_node.operand.end_col_offset
+                    lit = repr(abs(val)) if isinstance(val, (int, float)) else repr(val)
+                else:
+                    start_line = val_node.lineno
+                    start_col = val_node.col_offset
+                    end_line = val_node.end_lineno
+                    end_col = val_node.end_col_offset
+                    lit = repr(val)
+                if start_line and end_line and start_col is not None and end_col is not None:
+                    replacements[(start_line, start_col)] = (end_line, end_col, lit)
+
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Assign):
+            targets_match = any(
+                isinstance(t, ast.Name) and t.id == "DESK_PROFILES" for t in node.targets
+            )
+            if targets_match and isinstance(node.value, ast.Dict):
+                for k, v in zip(node.value.keys, node.value.values):
+                    if isinstance(k, ast.Constant) and k.value == desk and isinstance(v, ast.Call):
+                        _walk_call(v, "")
+
+    if not replacements:
+        return src
+
+    # Convert (lineno, col_offset) to flat character indices
+    line_offsets = [0]
+    for ln in lines:
+        line_offsets.append(line_offsets[-1] + len(ln))
+
+    def _to_idx(lineno: int, col: int) -> int:
+        return line_offsets[lineno - 1] + col
+
+    out = src
+    for (s_line, s_col), (e_line, e_col, lit) in sorted(replacements.items(), reverse=True):
+        s_idx = _to_idx(s_line, s_col)
+        e_idx = _to_idx(e_line, e_col)
+        out = out[:s_idx] + lit + out[e_idx:]
+    return out

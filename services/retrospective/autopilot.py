@@ -1,3 +1,4 @@
+import ast
 import dataclasses
 import json
 import os
@@ -6,6 +7,10 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from services.desk_config import (
+    _get_profile_attr,
+    _replace_desk_paths_in_source,
+    _set_profile_attr,
+    DeskProfile,
     DESK_PROFILES
 )
 from services.retrospective.optimizer import (
@@ -45,6 +50,10 @@ def check_autopilot_allowed() -> tuple[bool, str, str]:
         )
     return True, branch, f"Active branch '{branch}' matches '{AUTOPILOT_BRANCH}'."
 
+def _format_file_for_prompt(rel_path: str, raw_src: str) -> str:
+    target_names = _PROMPT_TRIMMED_SYMBOLS.get(rel_path)
+    content = _extract_named_ast_blocks(raw_src, target_names) if target_names else raw_src
+    return f"### File: {rel_path}\n```python\n{content.rstrip()}\n```"
 
 def _bundle_local_codebase() -> str:
     """Reads the core trading engine, pricing, accounting, and test files directly from disk."""
@@ -59,18 +68,56 @@ def _bundle_local_codebase() -> str:
     for rel_path in target_files:
         p = Path(rel_path)
         if p.exists():
-            sections.append(f"### File: {rel_path}\n```python\n{p.read_text(encoding='utf-8')}\n```")
+            sections.append(_format_file_for_prompt(rel_path, p.read_text(encoding='utf-8')))
     return "\n\n".join(sections)
 
-
 HYBRID_FALLBACK_MODELS = [
-    "gemini-3.8-flash",
-    "gemini-3.6-flash",
-    "gemini-3.5-flash",
-    "gemini-4-hydrogen",
     "gemini-4-neon",
+    "gemini-4-hydrogen",
+    "gemini-3.8-flash",
+    "gemini-3.5-flash",
 ]
 
+def _extract_named_ast_blocks(source: str, names: set[str]) -> str:
+    """Returns source slices for top-level classes/functions matching `names`, falling back to `source`."""
+    try:
+        tree = ast.parse(source)
+    except SyntaxError:
+        return source
+
+    lines = source.splitlines(keepends=True)
+    snippets: list[str] = []
+    for node in tree.body:
+        if (
+            isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
+            and node.name in names
+        ):
+            start = node.lineno - 1
+            end = node.end_lineno
+            if start is not None and end is not None:
+                snippets.append("".join(lines[start:end]))
+    return "\n\n".join(snippets) if snippets else source
+
+
+_PROMPT_TRIMMED_SYMBOLS: dict[str, set[str]] = {
+    "services/strategy_versions.py": {
+        "v2_select_desk_candidates",
+        "v2_compute_candidate_pricing",
+        "v2_evaluate_order_action",
+        "v2_evaluate_sell_collision",
+    },
+    "scripts/generate_ledgers.py": {
+        "allocate_desk_rows",
+        "generate_desk_ledger",
+        "run_waterfall",
+    },
+    "services/accounting.py": {
+        "calc_max_profitable_buy",
+        "calc_projected_margin",
+        "calc_line_financials",
+        "match_fifo_lots",
+    },
+}
 
 def run_hybrid_code_review(
     lookback_days: int = 45,
@@ -245,7 +292,7 @@ def run_hybrid_code_review(
     client = genai.Client(
         api_key=api_key,
         http_options=types.HttpOptions(
-            timeout=55_000,
+            timeout=180_000,
             retry_options=types.HttpRetryOptions(attempts=1),
         ),
     )
@@ -264,7 +311,9 @@ def run_hybrid_code_review(
             }
             if tools:
                 cfg_kwargs["tools"] = tools
-
+            print("=== GEMINI REQUEST PROMPT START ===")
+            print(prompt)
+            print("=== GEMINI REQUEST PROMPT END ===")
             resp = client.models.generate_content(
                 model=candidate,
                 contents=prompt,
@@ -311,43 +360,71 @@ import dataclasses
 import re
 
 
-def _extract_src_desk_float_field(desk_config_src: str, desk: str, field_name: str) -> float | None:
-    """Extracts a float field value for `desk` from `desk_config_src` if present."""
-    pattern = re.compile(
-        rf'"{re.escape(desk)}"\s*:\s*DeskProfile\((.*?)\n\s*\),',
-        re.DOTALL,
-    )
-    block_match = pattern.search(desk_config_src)
-    if not block_match:
-        return None
-    field_match = re.search(
-        rf"^\s*{re.escape(field_name)}\s*=\s*([-+]?\d+(?:\.\d+)?)\s*,?\s*$",
-        block_match.group(1),
-        re.MULTILINE,
-    )
-    if not field_match:
-        return None
+def _extract_src_desk_float_field(desk_config_src: str, desk: str, field_path: str) -> float | None:
+    """Extracts a numeric field value for `desk` (top-level or nested path) from `desk_config_src`."""
     try:
-        return float(field_match.group(1))
-    except (TypeError, ValueError):
+        tree = ast.parse(desk_config_src)
+    except SyntaxError:
         return None
+
+    target_leaf = field_path.split(".")[-1]
+    want_nested = "." in field_path
+    nested_prefix = field_path.rsplit(".", 1)[0] if want_nested else ""
+
+    def _inspect_call(call_node: ast.Call, prefix: str) -> float | None:
+        for kw in call_node.keywords:
+            if kw.arg is None:
+                continue
+            cur_path = f"{prefix}.{kw.arg}" if prefix else kw.arg
+            if isinstance(kw.value, ast.Call):
+                found = _inspect_call(kw.value, cur_path)
+                if found is not None:
+                    return found
+            if cur_path == field_path or (not want_nested and kw.arg == target_leaf):
+                val_node = kw.value
+                if isinstance(val_node, ast.Constant) and isinstance(val_node.value, (int, float)):
+                    return float(val_node.value)
+                if (
+                    isinstance(val_node, ast.UnaryOp)
+                    and isinstance(val_node.op, ast.USub)
+                    and isinstance(val_node.operand, ast.Constant)
+                    and isinstance(val_node.operand.value, (int, float))
+                ):
+                    return -float(val_node.operand.value)
+        return None
+
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Assign):
+            targets_match = any(
+                isinstance(t, ast.Name) and t.id == "DESK_PROFILES" for t in node.targets
+            )
+            if targets_match and isinstance(node.value, ast.Dict):
+                for k, v in zip(node.value.keys, node.value.values):
+                    if isinstance(k, ast.Constant) and k.value == desk and isinstance(v, ast.Call):
+                        return _inspect_call(v, "")
+    return None
 
 
 def _apply_approved_stage1_to_desk_config(
     desk_config_src: str,
     approved_params: list[dict],
 ) -> tuple[str, list[dict]]:
-    """Applies Gemini-approved Stage 1 DeskProfile scalar updates onto services/desk_config.py source."""
+    """Applies Gemini-approved Stage 1 top-level or nested DeskProfile updates to source."""
     updated_profiles = dict(DESK_PROFILES)
     applied: list[dict] = []
     allowed_fields = {
         "vol_pct",
         "min_margin",
         "live_min_margin",
+        "cancel_floor",
         "min_turnover_m",
         "min_spread_pct",
         "min_dump_freq_pct",
         "max_vwap_ratio_180d",
+        "selection.swing_amp_min_pct",
+        "selection.hold_target_vwap180_mult",
+        "selection.profit_velocity_elasticity_weight",
+        "pricing.sell_stabilized_weight",
     }
 
     for item in approved_params:
@@ -362,17 +439,21 @@ def _apply_approved_stage1_to_desk_config(
 
         cur_cfg = updated_profiles[desk]
         src_val = _extract_src_desk_float_field(desk_config_src, desk, param)
-        cur_val = src_val if src_val is not None else getattr(cur_cfg, param)
+        cur_val = src_val if src_val is not None else _get_profile_attr(cur_cfg, param)
         if cur_val == val:
             continue
 
-        updates = {param: val}
+        next_cfg = _set_profile_attr(cur_cfg, param, val)
         if param == "min_margin":
             src_live = _extract_src_desk_float_field(desk_config_src, desk, "live_min_margin")
-            cur_live = src_live if src_live is not None else cur_cfg.live_min_margin
-            updates["live_min_margin"] = max(cur_cfg.cancel_floor + 0.5, cur_live, val)
+            cur_live = src_live if src_live is not None else next_cfg.live_min_margin
+            next_cfg = _set_profile_attr(
+                next_cfg,
+                "live_min_margin",
+                max(next_cfg.cancel_floor + 0.5, cur_live, val),
+            )
 
-        updated_profiles[desk] = dataclasses.replace(cur_cfg, **updates)
+        updated_profiles[desk] = next_cfg
         applied.append({
             "desk": desk,
             "parameter": param,
@@ -384,27 +465,17 @@ def _apply_approved_stage1_to_desk_config(
     if not applied:
         return desk_config_src, []
 
-    orig_lines = desk_config_src.splitlines(keepends=True)
-    new_lines = list(orig_lines)
-    current_desk = None
+    patched_src = desk_config_src
+    for desk in DESK_ORDER:
+        if desk in updated_profiles:
+            patched_src = _replace_desk_paths_in_source(
+                patched_src,
+                desk,
+                updated_profiles[desk],
+                allowed_fields,
+            )
 
-    for idx, line in enumerate(new_lines):
-        stripped = line.strip()
-        for d in DESK_ORDER:
-            if stripped.startswith(f'"{d}": DeskProfile('):
-                current_desk = d
-                break
-        if stripped == "),":
-            current_desk = None
-
-        if current_desk and current_desk in updated_profiles:
-            cfg = updated_profiles[current_desk]
-            for field_name in allowed_fields:
-                prefix = f"        {field_name}="
-                if line.startswith(prefix):
-                    new_lines[idx] = f"{prefix}{getattr(cfg, field_name)},\n"
-
-    return "".join(new_lines), applied
+    return patched_src, applied
 
 def _apply_proposals_in_memory(
     proposals: list[dict],
@@ -414,8 +485,6 @@ def _apply_proposals_in_memory(
     Applies `before_code` -> `after_code` patches and appends `recommended_unit_tests`
     in memory, validating exact substring matches and Python AST syntax before touching GitHub.
     """
-    import ast
-
     allowed_files = {
         DESK_CONFIG_PATH,
         "services/strategy_versions.py",
