@@ -20,6 +20,7 @@ def test_all_services_import_cleanly():
         "services.sde",
         "services.staging_diff",
         "services.storage",
+        "services.v3model",
         "workflows.daily_pipeline",
         "workflows.scheduler",
         "workflows.dashboard",
