@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import math
 import pandas as pd
 
@@ -6,11 +8,286 @@ from services.accounting import (
     calc_projected_margin,
     calc_unit_cost,
 )
-from services.desk import (
-    Desk,
-    IncumbentState,
+from services.analytics_db import query_analytics_df
+from services.desk import Desk
+from services.desk_config import (
+    BUDGET_FILL_STOP_RATIO,
+    UNIVERSE_QUERY_CONFIG
 )
-from services.desk_config import BUDGET_FILL_STOP_RATIO
+from services.esi import inspect_ledger_books
+from services.market_universe import (
+    build_market_universe_query,
+    load_market_universe    
+)
+
+def passes_tactical_loss_guard(row: pd.Series) -> bool:
+    """
+    Filters out Tactical candidates with sharp recent price breakdown or
+    erratic spread/price instability that lead to severe TIME_STOP losses.
+    """
+    vwap_7d = float(row.get("price_m_7d") or 0.0)
+    vwap_30d = float(row.get("price_m_30d") or 0.0)
+    price_cv_14d = float(row.get("price_cv_14d") or 0.0)
+    spread_shift = float(row.get("spread_shift_7_30") or 1.0)
+
+    if vwap_7d > 0.0 and vwap_30d > 0.0:
+        # Avoid items already down >12% on 7d VWAP vs 30d VWAP (falling knife risk)
+        if (vwap_7d / vwap_30d) < 0.88:
+            return False
+
+    # Avoid extreme 14d price instability or sudden spread blowouts
+    if price_cv_14d > 0.18 or spread_shift > 1.60:
+        return False
+
+    return True
+
+def passes_desk_swing_and_spread(row: pd.Series, desk_type: str) -> bool:
+    """
+    Uses daily high-low spread shifts, price dispersion (CV), and 30d reversals
+    to align candidate selection with each desk's behavioral thesis.
+    """
+    spread_7d = float(row.get("hl_spread_7d_pct") or 0.0)
+    spread_shift = float(row.get("spread_shift_7_30") or 1.0)
+    cv_14d = float(row.get("price_cv_14d") or 0.0)
+    cv_30d = float(row.get("price_cv_30d") or 0.0)
+    reversals_30d = int(row.get("reversals_30d") or 0)
+
+    if desk_type == "evergreen":
+        # Steady price over recent/30d windows and no sudden spread blowout
+        return (cv_14d <= 0.15) and (cv_30d <= 0.20) and (spread_shift <= 1.35)
+    if desk_type == "tactical":
+        # Active 7d spread room without severe spread collapse
+        return (spread_7d >= 3.0) and (spread_shift >= 0.80)
+    # Hold: shows cyclical reversals over 30d without an extreme spread blowout
+    return (reversals_30d >= 4) and (spread_shift <= 1.75)
+
+def resolve_tempered_target_sell(
+    vwap_30d: float,
+    vwap_7d: float,
+    lowest_ask: float | None = None,
+    faded_7d_ratio: float = 0.85,
+    max_ask_overshoot: float = 1.10,
+) -> float:
+    """
+    Prevents `target_sell` from staying anchored to an older 30d VWAP when recent
+    7d pricing has already slid lower, or from sitting far above a live lowest_ask.
+    """
+    sell = float(vwap_30d or 0.0)
+    recent_7d = float(vwap_7d or 0.0)
+    ask = float(lowest_ask or 0.0)
+
+    if sell > 0 and recent_7d > 0 and recent_7d <= sell * faded_7d_ratio:
+        # Blend heavily toward the faded 7d regime rather than full stale 30d VWAP
+        sell = 0.75 * recent_7d + 0.25 * sell
+    elif sell <= 0 and recent_7d > 0:
+        sell = recent_7d
+
+    if sell > 0 and ask > 0 and sell > ask * max_ask_overshoot:
+        sell = ask * max_ask_overshoot
+
+    return sell
+
+def calc_capturable_qty(row: pd.Series, desk_type: str) -> int:
+    """
+    Estimates capturable quantity from 30d daily volume, adjusted for whether
+    daily averages sit closer to the low/bid side (`bid_share_30d`) or high/ask side,
+    and tempered if recent 7d volume has slowed.
+    """
+    daily_vol_30d = float(row.get("daily_vol_30d") or 0.0)
+    daily_vol_7d = float(row.get("daily_vol_7d") or 0.0)
+    bid_share = float(row.get("bid_share_30d") or 0.5)
+
+    # When `average` sits near `highest` (low bid_share), less volume is trading
+    # near the low/bid side, so reduce effective volume modestly.
+    side_factor = max(0.35, min(1.25, 0.5 + bid_share))
+
+    effective_vol = daily_vol_30d
+    if desk_type in {"tactical", "evergreen"} and not math.isnan(daily_vol_7d) and daily_vol_7d > 0.0:
+        # Avoid sizing off a 30d average if the last 7d is noticeably quieter
+        effective_vol = min(daily_vol_30d, max(daily_vol_7d, daily_vol_30d * 0.6))
+
+    return max(1, int(math.floor(effective_vol * 0.25 * side_factor)))
+
+def detect_volume_spike_7d(
+    row: pd.Series,
+    spike_threshold: float = 1.5,
+) -> tuple[float, bool]:
+    """
+    Compares 7-day average daily volume against 30-day average daily volume.
+    Returns (spike_ratio, is_spike).
+    """
+    vol_7d = float(row.get("daily_vol_7d") or 0.0)
+    vol_30d = float(row.get("daily_vol_30d") or 0.0)
+
+    if math.isnan(vol_7d) or math.isnan(vol_30d) or vol_30d <= 0.0:
+        return 1.0, False
+
+    spike_ratio = vol_7d / vol_30d
+    is_spike = spike_ratio >= spike_threshold
+    return round(spike_ratio, 3), is_spike
+
+def detect_volume_drop_7d(
+    row: pd.Series,
+    drop_threshold: float = 0.6,
+) -> tuple[float, bool]:
+    """
+    Compares 7-day average daily volume against 30-day average daily volume.
+    Returns (spike_ratio, is_fading) where `is_fading` is True when 7d volume
+    is noticeably below the 30d average (e.g., <= 0.60x).
+    """
+    spike_ratio, _ = detect_volume_spike_7d(row)
+    vol_30d = float(row.get("daily_vol_30d") or 0.0)
+    if math.isnan(vol_30d) or vol_30d <= 0.0:
+        return spike_ratio, False
+    return spike_ratio, spike_ratio <= drop_threshold
+
+def is_volume_driven_low(
+    row: pd.Series,
+    spike_threshold: float = 1.5,
+    max_price_ratio_7_30: float = 0.90,
+) -> bool:
+    """
+    True when 7d volume is elevated relative to 30d while recent 7d price
+    is trading noticeably below the 30d average (supply wave / lower regime).
+    """
+    spike_ratio, is_spike = detect_volume_spike_7d(row, spike_threshold=spike_threshold)
+    _ = spike_ratio
+    if not is_spike:
+        return False
+    return price_ratio_7d_vs_30d(row) <= max_price_ratio_7_30
+
+def has_min_active_days(row: pd.Series, min_days: int) -> bool:
+    return float(row.get("active_days_30d") or 0) >= min_days
+
+
+def has_min_spread_vol(row: pd.Series, min_score: float) -> bool:
+    spread_pct = float(row.get("avg_spread_30d") or 0)
+    daily_vol = float(row.get("daily_vol_30d") or 0)
+    if spread_pct <= 0 or daily_vol <= 0:
+        return False
+    return (spread_pct * daily_vol) >= min_score
+
+
+def passes_desk_basic_checks(row: pd.Series, desk_type: str) -> bool:
+    if desk_type == "evergreen":
+        return has_min_active_days(row, 20) and has_min_spread_vol(row, 250.0)
+    if desk_type == "tactical":
+        return has_min_active_days(row, 15) and has_min_spread_vol(row, 100.0)
+    # hold: multi-day/week horizon relies on activity and volume rather than tight spread
+    return has_min_active_days(row, 10) and (float(row.get("daily_vol_30d") or 0) > 0)
+
+
+def price_ratio_7d_vs_30d(row: pd.Series) -> float:
+    """Returns 7d VWAP / 30d VWAP, or 1.0 if 30d VWAP is missing/zero."""
+    p_30d = float(row.get("price_m_30d") or 0)
+    p_7d = float(row.get("price_m_7d") or 0)
+    if p_30d <= 0 or p_7d <= 0:
+        return 1.0
+    return p_7d / p_30d
+
+
+def price_ratio_30d_vs_180d(row: pd.Series) -> float:
+    """Returns 30d VWAP / 180d VWAP, or 1.0 if 180d VWAP is missing/zero."""
+    p_180d = float(row.get("price_m_180d") or 0)
+    p_30d = float(row.get("price_m_30d") or 0)
+    if p_180d <= 0 or p_30d <= 0:
+        return 1.0
+    return p_30d / p_180d
+
+
+def passes_desk_price_trend(row: pd.Series, desk_type: str) -> bool:
+    r_7_30 = price_ratio_7d_vs_30d(row)
+    r_30_180 = price_ratio_30d_vs_180d(row)
+
+    if desk_type == "evergreen":
+        return 0.85 <= r_7_30 <= 1.35
+    if desk_type == "tactical":
+        return r_7_30 >= 0.75
+    return r_30_180 <= 0.90 and r_7_30 >= 0.75
+
+
+def dip_room_above_p20(row: pd.Series) -> float:
+    """
+    Returns ratio `price_m_30d` sits above `p20_low_m_30d`.
+    Example: 0.15 means 30d VWAP is 15% above the 30d 20th-percentile low.
+    """
+    p_30d = float(row.get("price_m_30d") or 0)
+    p20 = float(row.get("p20_low_m_30d") or 0)
+    if p_30d <= 0 or p20 <= 0:
+        return 0.0
+    return (p_30d - p20) / p20
+
+
+def passes_desk_range_position(row: pd.Series, desk_type: str) -> bool:
+    room = dip_room_above_p20(row)
+    if desk_type == "evergreen":
+        return room <= 0.45
+    if desk_type == "tactical":
+        return room <= 0.60
+    return room <= 0.50
+
+
+def passes_desk_flow_pressure(row: pd.Series, desk_type: str) -> bool:
+    dump_freq = float(row.get("dump_freq_pct") or 0)
+    bid_share = float(row.get("bid_share_30d") or 0)
+
+    if desk_type == "evergreen":
+        return dump_freq <= 25.0 and bid_share >= 0.20
+    if desk_type == "tactical":
+        return dump_freq >= 5.0 and bid_share >= 0.20
+    return bid_share >= 0.15
+
+
+def passes_desk_liquidity_history(row: pd.Series, desk_type: str) -> bool:
+    turnover_m = float(row.get("daily_turnover_m") or 0)
+    history_days = float(row.get("total_history_days") or 0)
+
+    if desk_type == "evergreen":
+        return turnover_m >= 5.0 and history_days >= 30
+    if desk_type == "tactical":
+        return turnover_m >= 2.0 and history_days >= 20
+    return turnover_m >= 1.0 and history_days >= 30
+
+def passes_desk_recent_flow(row: pd.Series, desk_type: str, min_ratio: float = 0.6) -> bool:
+    """
+    Optional check to screen out items whose 7d volume has dropped sharply
+    relative to their 30d baseline.
+    """
+    spike_ratio, is_fading = detect_volume_drop_7d(row, drop_threshold=min_ratio)
+    _ = spike_ratio
+    if desk_type == "tactical":
+        return not is_fading
+    return True
+
+def _passes_all_desk_fundamental_checks(row: pd.Series, desk_type: str) -> bool:
+    return (
+        passes_desk_basic_checks(row, desk_type)
+        and passes_desk_liquidity_history(row, desk_type)
+        and passes_desk_price_trend(row, desk_type)
+        and passes_desk_range_position(row, desk_type)
+        and passes_desk_flow_pressure(row, desk_type)
+        and passes_desk_recent_flow(row, desk_type)
+        and passes_desk_swing_and_spread(row, desk_type)
+        and (desk_type != "tactical" or passes_tactical_loss_guard(row))
+    )
+
+def _print_esi_book_audit(
+    desk_name: str,
+    ledger_rows: list[dict],
+    daily_vol_map: dict[int, float] | None = None,
+) -> None:
+    if not ledger_rows:
+        return
+    summaries = inspect_ledger_books(ledger_rows, daily_vol_map=daily_vol_map)
+    print(f"\n  [ESI Book Audit - {desk_name.upper()}]")
+    for s in summaries:
+        spread_str = f"{s['live_spread_pct']:.1f}%" if s["live_spread_pct"] is not None else "n/a"
+        lowball_tag = " [THIN LOWBALL]" if s["thin_lowball"] else ""
+        print(
+            f"    {s['type_id']:>7}  {str(s['name'])[:26]:<26}  "
+            f"TopBuy={s['top_buy']:>12,.2f}  LowestAsk={s['lowest_ask']:>12,.2f}  "
+            f"Spread={spread_str:>6}  AskDays={s['ask_days']:>5.2f}d{lowball_tag}"
+        )
 
 
 def _print_desk_ledger(
@@ -18,8 +295,14 @@ def _print_desk_ledger(
     ledger_rows: list[dict],
     deployed_cap: float,
     budget: float,
+    *,
+    check_esi_books: bool = False,
+    daily_vol_map: dict[int, float] | None = None,
 ) -> None:
-    print(f"\n--- {desk_name.upper()} LEDGER ({len(ledger_rows)} items | {deployed_cap/1e9:.2f}B / {budget/1e9:.2f}B ISK) ---")
+    print(
+        f"\n--- {desk_name.upper()} LEDGER "
+        f"({len(ledger_rows)} items | {deployed_cap / 1e9:.2f}B / {budget / 1e9:.2f}B ISK) ---"
+    )
     if not ledger_rows:
         print("  (no items allocated)")
         return
@@ -27,7 +310,7 @@ def _print_desk_ledger(
     header = (
         f"{'TypeID':>8}  {'Item Name':<32}  {'Qty':>7}  "
         f"{'Buy':>12}  {'Sell':>12}  {'Margin%':>7}  "
-        f"{'Dump%':>6}  {'Capital(M)':>11}  {'Profit(M)':>10}  {'Supply'}"
+        f"{'Spike':>6}  {'Capital(M)':>11}  {'Profit(M)':>10}  {'Supply'}"
     )
     print(header)
     print("-" * len(header))
@@ -38,315 +321,292 @@ def _print_desk_ledger(
         print(
             f"{item['type_id']:>8}  {name:<32}  {item['qty']:>7}  "
             f"{item['target_buy']:>12,.2f}  {item['target_sell']:>12,.2f}  "
-            f"{item['net_margin']:>6.2f}%  {item['dump_freq']:>5.1f}%  "
-            f"{item['capital']/1e6:>10.2f}M  {item['profit']/1e6:>9.2f}M  "
+            f"{item['net_margin']:>6.2f}%  {item['spike_ratio']:>5.2f}x  "
+            f"{item['capital'] / 1e6:>10.2f}M  {item['profit'] / 1e6:>9.2f}M  "
             f"{item['supply_class']}"
         )
 
+    if check_esi_books:
+        _print_esi_book_audit(desk_name, ledger_rows, daily_vol_map=daily_vol_map)
 
-def _v3_base_compute_candidate_pricing(
-    row: pd.Series,
-    desk: Desk,
-    p_info: dict,
-) -> dict | None:
-    """
-    Computes target_buy, target_sell, unit economics, and net_margin for a single candidate.
-    Returns None if the candidate fails live-book or desk pricing guards.
-    """
-    desk_type = desk.desk_type
-    pcfg = Desk.get_desk_profile(desk_type).pricing
-    is_sticky = False  # for now we are just skipping this whole logic around sticky
-    incumbents = IncumbentState(
-        active_buys=[],
-        active_sells=[],
-        asset_qtys={},
-        significant_assets=[],
-        desk_sticky_ids=[],
-    )  # Skipping incumbent state logic for now in v3
-    tid = int(row["type_id"])
-    has_buy = tid in incumbents.active_buys
-    has_sell = tid in incumbents.active_sells
-    held_qty = int(incumbents.asset_qtys.get(tid, 0))
 
-    vwap_30d = row["price_m_30d"] * 1e6
-    vwap_180d = row["price_m_180d"] * 1e6
-    vwap_7d = row["price_m_7d"] * 1e6
-    p20_low_30d = (row.get("p20_low_m_30d") or row["price_m_30d"] * pcfg.fallback_low_ratio) * 1e6
-    dump_freq = float(row["dump_freq_pct"])
-
-    live_ask = p_info.get("lowest_ask")
-    live_top_buy = p_info.get("top_buy")
-
-    if not has_buy and not has_sell and held_qty == 0 and p_info and (not live_ask or live_ask <= 0):
-        return None
-
-    p_current = live_ask if (live_ask and live_ask > 0) else (vwap_7d if vwap_7d > 0 else vwap_30d)
-    drift = abs(p_current - vwap_30d) / vwap_30d if vwap_30d > 0 else 0.0
-    stability_score = max(
-        pcfg.stability_min,
-        min(
-            pcfg.stability_max,
-            1.0 - (pcfg.stability_drift_weight * drift) - (pcfg.stability_dump_weight * (dump_freq / 100.0)),
-        ),
-    )
-
-    if has_buy:
-        competitive_bid = float(incumbents.active_buys[tid]["price"])
-    elif live_top_buy and live_top_buy > 0:
-        competitive_bid = live_top_buy + pcfg.tick_increment
-    else:
-        competitive_bid = min(p20_low_30d, p_current * pcfg.fallback_bid_ratio)
+def _v3_score_candidates(
+    candidates: pd.DataFrame,
+    desk_type: str,
+    cfg,
+    scfg,
+    swing_amp_30d: pd.Series,
+    scale_factor: float,
+) -> pd.DataFrame:
+    scored = candidates.copy()
+    max_cap_m = (cfg.max_line_cap * scale_factor) / 1e6
+    deployable_m = (scored["daily_turnover_m"] * cfg.vol_pct).clip(upper=max_cap_m)
+    net_spread = (scored["avg_spread_30d"] - scfg.edge_baseline_pct).clip(lower=0.0)
+    cand_swing_edge = (swing_amp_30d.loc[scored.index] - scfg.edge_baseline_pct).clip(lower=0.0)
+    effective_edge = net_spread.combine(cand_swing_edge, max).clip(upper=scfg.max_effective_edge_pct)
+    spread_shift = scored.get("spread_shift_7_30", pd.Series(1.0, index=scored.index)).fillna(1.0).clip(0.5, 2.0)
+    cv_30d = scored.get("price_cv_30d", pd.Series(0.0, index=scored.index)).fillna(0.0).clip(0.0, 1.0)
+    reversals = scored.get("reversals_30d", pd.Series(0.0, index=scored.index)).fillna(0.0).clip(0.0, 20.0)
 
     if desk_type == "hold":
-        if (
-            not is_sticky
-            and live_ask
-            and pcfg.max_live_ask_vwap180_ratio is not None
-            and live_ask >= (vwap_180d * pcfg.max_live_ask_vwap180_ratio)
-        ):
-            return None
-        t_sell = min(vwap_180d * pcfg.sell_vwap180_mult, vwap_30d * pcfg.sell_vwap30_mult)
-        t_buy = competitive_bid
-        if not has_buy and live_ask and live_ask > 0:
-            t_buy = min(t_buy, live_ask * pcfg.buy_cap_ratio)
-
+        raw_upside = (
+            ((scored["price_m_180d"] * scfg.hold_target_vwap180_mult) - scored["price_m_30d"])
+            / scored["price_m_30d"]
+            * 100.0
+        )
+        inelastic_bonus = 1.0 + (1.0 - scored["supply_elasticity"])
+        rebound_mult = 1.0 + (reversals * 0.03)
+        scored["upside_pct"] = (
+            raw_upside
+            * inelastic_bonus
+            * rebound_mult
+            * (1.0 + scored["daily_turnover_m"].clip(lower=0.0).map(math.log1p))
+        )
     elif desk_type == "tactical":
-        stabilized_ask = p_current * (
-            pcfg.stabilized_ask_base_weight + pcfg.stabilized_ask_score_weight * stability_score
+        spread_mult = (0.85 + 0.15 * spread_shift).clip(0.75, 1.25)
+        scored["swing_score"] = (
+            scored["dump_freq_pct"]
+            * effective_edge
+            * spread_mult
+            * (1.0 + (deployable_m.clip(lower=0.0) * (effective_edge / 100.0)).map(math.log1p))
         )
-        baseline_sell = vwap_30d * pcfg.sell_vwap30_mult
-        if live_ask and float(live_ask) > 0:
-            baseline_sell = min(baseline_sell, float(live_ask) * pcfg.sell_ask_cap_mult)
-        t_sell = (pcfg.sell_stabilized_weight * stabilized_ask) + (pcfg.sell_baseline_weight * baseline_sell)
-        t_buy = competitive_bid
-        if not has_buy and live_ask and live_ask > 0:
-            t_buy = min(t_buy, live_ask * pcfg.buy_cap_ratio)
-
-    else:  # evergreen
-        stabilized_ask = p_current * (
-            pcfg.stabilized_ask_base_weight + pcfg.stabilized_ask_score_weight * stability_score
+    else:
+        elast_w = scfg.profit_velocity_elasticity_weight
+        stability_mult = (1.10 - 0.5 * cv_30d).clip(0.75, 1.10)
+        scored["profit_velocity"] = (
+            deployable_m
+            * net_spread
+            * stability_mult
+            * ((1.0 - elast_w) + elast_w * scored["supply_elasticity"])
         )
-        baseline_sell = vwap_30d * pcfg.sell_vwap30_mult
-        if live_ask and float(live_ask) > 0:
-            baseline_sell = min(baseline_sell, float(live_ask) * pcfg.sell_ask_cap_mult)
-        blended_sell = (pcfg.sell_stabilized_weight * stabilized_ask) + (pcfg.sell_baseline_weight * baseline_sell)
-        t_sell = min(blended_sell, vwap_30d * pcfg.sell_vwap30_cap_mult)
-        t_buy = competitive_bid
-        if not has_buy:
-            ceil_guard = (live_ask * pcfg.buy_cap_ratio) if live_ask else (t_sell * pcfg.buy_cap_ratio)
-            t_buy = min(t_buy, ceil_guard)
 
-    if has_sell and float(incumbents.active_sells[tid].get("price", 0.0)) > 0:
-        t_sell = max(t_sell, float(incumbents.active_sells[tid]["price"]))
-    cost_unit = calc_unit_cost(t_buy)
-    proceeds_unit = calc_net_proceeds(t_sell)
-    net_profit_unit = proceeds_unit - cost_unit
-    net_margin = calc_projected_margin(t_buy, t_sell)
-    live_exec_sell = min(t_sell, float(live_ask)) if (desk_type != "hold" and live_ask and float(live_ask) > 0) else t_sell
-    live_exec_margin = calc_projected_margin(t_buy, live_exec_sell)
+    return scored.sort_values(by=cfg.sort_col, ascending=False)
 
-    return {
-        "target_buy": t_buy,
-        "target_sell": t_sell,
-        "cost_unit": cost_unit,
-        "net_profit_unit": net_profit_unit,
-        "net_margin": net_margin,
-        "live_exec_margin": live_exec_margin,
-        "dump_freq": dump_freq,
-    }
 
+def _v3_select_candidates(
+    df: pd.DataFrame,
+    desk: Desk,
+    scale_factor: float = 1.0,
+) -> pd.DataFrame:
+    desk_type = desk.desk_type
+    cfg = Desk.get_desk_profile(desk_type)
+    scfg = cfg.selection
+    s_class = df["supply_class"]
+
+    p20_safe = df["p20_low_m_30d"].fillna(df["price_m_30d"]).replace(0, float("nan"))
+    swing_amp_30d = (((df["price_m_30d"] - p20_safe) / p20_safe) * 100.0).fillna(0.0)
+
+    desk_mask = df[cfg.price_col].between(cfg.min_price_m, cfg.max_price_m)
+    if cfg.excluded_categories and "category_name" in df.columns:
+        desk_mask &= ~df["category_name"].isin(cfg.excluded_categories)
+
+    if desk_type == "evergreen":
+        desk_mask &= (
+            (s_class == "MANUFACTURED")
+            | (df["daily_turnover_m"] >= scfg.turnover_archetype_floor_m)
+        )
+    elif desk_type == "tactical":
+        desk_mask &= (
+            s_class.isin(["LP_FACTION", "FARMED_RNG"])
+            | (df["dump_freq_pct"] >= scfg.non_archetype_min_dump_freq_pct)
+        )
+    else:  # hold
+        ratio_cap = cfg.max_vwap_ratio_180d if cfg.max_vwap_ratio_180d is not None else 0.90
+        inelastic_hold = (df["price_m_30d"] <= (df["price_m_180d"] * ratio_cap)) & s_class.isin(
+            ["FARMED_RNG", "LP_FACTION"]
+        )
+        deep_mfg_hold = (
+            df["price_m_30d"]
+            <= (
+                df["price_m_180d"]
+                * min(scfg.hold_deep_mfg_ratio_cap, ratio_cap - scfg.hold_deep_mfg_ratio_offset)
+            )
+        ) & (s_class == "MANUFACTURED")
+        desk_mask &= inelastic_hold | deep_mfg_hold
+
+    base_pool = df[desk_mask]
+    fundamental_mask = base_pool.apply(
+        lambda row: _passes_all_desk_fundamental_checks(row, desk_type),
+        axis=1,
+    )
+
+    candidates = base_pool[fundamental_mask].copy()
+    candidates["passes_desk"] = True
+
+    if candidates.empty:
+        return candidates
+
+    return _v3_score_candidates(
+        candidates=candidates,
+        desk_type=desk_type,
+        cfg=cfg,
+        scfg=scfg,
+        swing_amp_30d=swing_amp_30d,
+        scale_factor=scale_factor,
+    )
+
+
+def get_desk_candidate_counts(
+    df_enriched: pd.DataFrame,
+    target_desks: list[str] | None = None,
+    scale_factor: float = 1.0,
+) -> dict[str, int]:
+    """
+    Returns candidate counts per desk after base filters and fundamental checks,
+    and prints a quick summary for sanity checking.
+    """
+    desks = target_desks or ["hold", "tactical", "evergreen"]
+    counts: dict[str, int] = {}
+    for desk_name in desks:
+        desk = Desk(desk_type=desk_name)
+        cands = _v3_select_candidates(df_enriched, desk, scale_factor=scale_factor)
+        counts[desk_name] = len(cands)
+
+    print("Candidate counts:", ", ".join(f"{k}={v}" for k, v in counts.items()))
+    return counts
+
+TACTICAL_P20_MIN_RATIO = 0.82
+TACTICAL_BUY_DISCOUNT_RATIO = 0.86
+TACTICAL_DUMP_BUY_DISCOUNT_RATIO = 0.85
+
+
+def _tactical_buy_floor(row: pd.Series, anchor_price: float) -> float:
+    min_low_14d = float(row.get("min_low_m_14d") or 0.0) * 1e6
+    ratio_floor = anchor_price * TACTICAL_P20_MIN_RATIO
+    if min_low_14d > 0.0:
+        return max(min_low_14d, ratio_floor)
+    return ratio_floor
 
 def _v3_price_candidate(
     row: pd.Series,
     desk: Desk,
-    p_info: dict,
+    lowest_ask: float | None = None,
 ) -> dict | None:
-    """
-    V2 pricing uses `effective_clearing_ask` (ignoring thin <0.35d tourist lowballs)
-    so transient lowball asks do not depress target exits or distort margins.
-    """
-    scfg = Desk.get_desk_profile(desk.desk_type).selection
-    effective_p_info = dict(p_info or {})
-    if effective_p_info.get("is_thin_lowball") and effective_p_info.get("effective_clearing_ask", 0.0) > 0:
-        effective_p_info["lowest_ask"] = effective_p_info["effective_clearing_ask"]
-    vwap_30d_isk = float(row.get("price_m_30d") or 0.0) * 1e6
-    if vwap_30d_isk > 0 and effective_p_info.get("lowest_ask", 0.0) > (vwap_30d_isk * scfg.ask_cap_vwap30_mult):
-        effective_p_info["lowest_ask"] = round(vwap_30d_isk * scfg.ask_cap_vwap30_mult, 2)
-    return _v3_base_compute_candidate_pricing(row, desk, effective_p_info)
+    vwap_30d = float(row.get("price_m_30d") or 0.0) * 1e6
+    vwap_7d = float(row.get("price_m_7d") or 0.0) * 1e6
+    p20_low = float(row.get("p20_low_m_30d") or 0.0) * 1e6
 
-DESK_HORIZON_DAYS: dict[str, float] = {
-    "evergreen": 2.0,
-    "tactical": 4.0,
-    "hold": 7.0,
-}
+    if vwap_30d <= 0 and vwap_7d <= 0:
+        return None
 
-# Baseline first-pass capture share of daily_vol_30d before order-book fine-tuning
-DESK_BASE_CAPTURE: dict[str, float] = {
-    "evergreen": 0.25,
-    "tactical": 0.30,
-    "hold": 0.35,
-}
+    row_ask = lowest_ask
+    if row_ask is None:
+        raw_ask = row.get("lowest_ask")
+        if raw_ask is not None and float(raw_ask) > 0:
+            row_ask = float(raw_ask)
 
-# Minimum net capturable units/day needed to justify an order on each desk speed
-DESK_MIN_DAILY_CAPTURE: dict[str, float] = {
-    "evergreen": 0.40,
-    "tactical": 0.25,
-    "hold": 0.15,
-}
+    if desk.desk_type == "tactical":
+        base_7d = vwap_7d if vwap_7d > 0 else vwap_30d
+        min_low_14d = float(row.get("min_low_m_14d") or 0.0) * 1e6
+        p20_floor = max(min_low_14d, base_7d * TACTICAL_P20_MIN_RATIO)
 
+        if is_volume_driven_low(row) and vwap_7d > 0:
+            target_sell = vwap_7d
+            buy_cap = vwap_7d * TACTICAL_DUMP_BUY_DISCOUNT_RATIO
+        else:
+            target_sell = resolve_tempered_target_sell(
+                vwap_30d=base_7d,
+                vwap_7d=vwap_7d,
+                lowest_ask=row_ask,
+            )
+            buy_cap = base_7d * TACTICAL_BUY_DISCOUNT_RATIO
 
-def _v3_horizon_economics(
-    row: pd.Series,
-    pricing: dict,
-    desk_type: str,
-) -> tuple[float, float, float, float]:
-    """
-    Projects horizon-adjusted sell price, unit cost, net profit per unit,
-    and net margin (%) over the desk's hold horizon using 7d/30d drift
-    and accounting helpers.
-    """
-    horizon_days = DESK_HORIZON_DAYS.get(desk_type, 3.0)
-    target_buy = float(pricing.get("target_buy") or 0.0)
-    base_sell = float(pricing.get("target_sell") or 0.0)
-    if target_buy <= 0 or base_sell <= 0:
-        return 0.0, 0.0, 0.0, 0.0
+        if p20_low > 0.0 and p20_low >= p20_floor:
+            target_buy = min(p20_low, buy_cap)
+        else:
+            target_buy = buy_cap
 
-    p7 = float(row.get("price_m_7d") or 0.0)
-    p30 = float(row.get("price_m_30d") or 0.0)
-    daily_drift = 0.0
-    if p7 > 0 and p30 > 0:
-        daily_drift = max(-0.025, min(0.025, ((p7 - p30) / p30) / 7.0))
+    elif desk.desk_type == "hold":
+        anchor_buy = vwap_7d if vwap_7d > 0 else vwap_30d
+        target_buy = min(p20_low, anchor_buy * 0.92) if p20_low > 0 else (anchor_buy * 0.90)
+        target_sell = resolve_tempered_target_sell(
+            vwap_30d=vwap_30d,
+            vwap_7d=vwap_7d,
+            lowest_ask=row_ask,
+        )
+    else:
+        anchor_buy = vwap_7d if vwap_7d > 0 else vwap_30d
+        target_buy = min(p20_low, anchor_buy * 0.92) if p20_low > 0 else (anchor_buy * 0.90)
+        target_sell = resolve_tempered_target_sell(
+            vwap_30d=vwap_30d,
+            vwap_7d=vwap_7d,
+            lowest_ask=row_ask,
+            faded_7d_ratio=0.80,
+            max_ask_overshoot=1.15,
+        )
 
-    # Dampen multi-day drift slightly so long horizons don't over-extrapolate
-    damped_drift = daily_drift * (0.85 ** max(0.0, horizon_days - 1.0))
-    projected_sell = base_sell * ((1.0 + damped_drift) ** horizon_days)
+    if target_buy <= 0 or target_sell <= target_buy:
+        return None
 
     cost_unit = calc_unit_cost(target_buy)
-    proceeds_unit = calc_net_proceeds(projected_sell)
+    proceeds_unit = calc_net_proceeds(target_sell)
     net_profit_unit = proceeds_unit - cost_unit
-    net_margin_pct = calc_projected_margin(target_buy, projected_sell)
-    return projected_sell, cost_unit, net_profit_unit, net_margin_pct
+    net_margin = calc_projected_margin(target_buy, target_sell)
 
-
-def _v3_fundamental_capture_rate(
-    row: pd.Series,
-    desk_type: str,
-) -> float:
-    """
-    Computes first-pass daily fill-capture share from desk speed,
-    7d/30d price drift, low-vs-high price range position, and supply_class.
-    """
-    base_cap = DESK_BASE_CAPTURE.get(desk_type, 0.25)
-
-    # 1. Drift adjustment: softening/falling prices sweep resting bids more easily;
-    # rising prices without bumping slow down resting-buy fills on fast desks.
-    p7 = float(row.get("price_m_7d") or 0.0)
-    p30 = float(row.get("price_m_30d") or 0.0)
-    drift_mult = 1.0
-    if p7 > 0 and p30 > 0:
-        drift_pct = (p7 - p30) / p30
-        drift_sens = 1.10 if desk_type == "evergreen" else (0.80 if desk_type == "tactical" else 0.50)
-        drift_mult = max(0.70, min(1.25, 1.0 - (drift_sens * drift_pct)))
-
-    # 2. Range position: where 30d price sits between low and high
-    # (lower end = more sell-side / dip action; upper end = more buy-lifting)
-    low_p = float(row.get("p20_low_m_30d") or 0.0)
-    high_p = float(row.get("price_m_180d") or 0.0)
-    range_mult = 1.0
-    if low_p > 0 and high_p > low_p and p30 > 0:
-        pos = max(0.0, min(1.0, (p30 - low_p) / (high_p - low_p)))
-        range_mult = 1.15 - (0.30 * pos)  # 1.15 near low -> 0.85 near high
-
-    # 3. Supply class nuance (manufactured items often see more buy-lifting)
-    supply_class = str(row.get("supply_class") or "")
-    supply_mult = 0.90 if supply_class == "MANUFACTURED" else 1.05
-
-    rate = base_cap * drift_mult * range_mult * supply_mult
-    return max(0.05, min(0.85, rate))
+    return {
+        "target_buy": target_buy,
+        "target_sell": target_sell,
+        "cost_unit": cost_unit,
+        "net_profit_unit": net_profit_unit,
+        "net_margin": net_margin,
+    }
+REALIZED_PROFIT_FACTOR = 0.50
+MARGIN_GATE_FACTOR = 0.92  # set to 1.0 to gate purely on unhaircut net_margin
 
 
 def _v3_size_line_with_reason(
     row: pd.Series,
     pricing: dict,
     desk: Desk,
-    passes_desk: bool,
     remaining_budget: float,
 ) -> tuple[dict | None, str | None]:
     """
-    First-pass fundamental sizing:
-    1) Checks horizon-adjusted net profit & margin.
-    2) Estimates capturable daily volume * desk horizon window.
-    3) Applies line caps and remaining budget.
+    Sizing step using one day's average volume as baseline capturable quantity,
+    constrained by line cap and remaining desk budget.
     """
-    desk_type = desk.desk_type
-    desk_params = Desk.get_desk_profile(desk_type)
-    horizon_days = DESK_HORIZON_DAYS.get(desk_type, 3.0)
-    min_daily_capture = DESK_MIN_DAILY_CAPTURE.get(desk_type, 0.25)
+    cfg = Desk.get_desk_profile(desk.desk_type)
+    cost_unit = pricing["cost_unit"]
+    net_profit_unit = pricing["net_profit_unit"]
+    net_margin = pricing["net_margin"]
 
-    projected_sell, cost_unit, net_profit_unit, net_margin_pct = _v3_horizon_economics(
-        row, pricing, desk_type
-    )
-    if cost_unit <= 0 or remaining_budget <= 0:
-        return None, "budget"
+    realized_profit_unit = net_profit_unit * REALIZED_PROFIT_FACTOR
+    effective_margin_for_gate = net_margin * MARGIN_GATE_FACTOR
 
-    live_exec_margin = float(pricing.get("live_exec_margin", net_margin_pct))
-    effective_margin = min(net_margin_pct, live_exec_margin)
-    if net_profit_unit <= 0 or effective_margin < float(desk_params.min_margin):
+    if net_profit_unit <= 0 or effective_margin_for_gate < float(cfg.min_margin):
         return None, "margin"
-
-    max_line_cap = float(desk_params.max_line_cap)
-    min_line_cap = float(desk_params.min_line_cap)
-    if cost_unit > max_line_cap:
+    if cost_unit <= 0 or cost_unit > float(cfg.max_line_cap):
         return None, "unit_cap"
 
-    daily_vol = float(row.get("daily_vol_30d") or 0.0)
-    if daily_vol <= 0 or math.isnan(daily_vol):
+    capturable_qty = calc_capturable_qty(row, desk.desk_type)
+    if capturable_qty <= 0:
         return None, "flow"
 
-    capture_rate = _v3_fundamental_capture_rate(row, desk_type)
-    capturable_daily = daily_vol * capture_rate
-    if capturable_daily < min_daily_capture:
-        return None, "flow"
-
-    qty = int(capturable_daily * horizon_days)
-    max_cap_qty = int(max_line_cap / cost_unit)
-    qty = min(qty, max_cap_qty)
-    if qty < 1:
-        return None, "flow"
+    max_cap_qty = max(1, int(float(cfg.max_line_cap) / cost_unit))
+    qty = min(capturable_qty, max_cap_qty)
 
     capital_line = cost_unit * qty
-    if capital_line < min_line_cap:
+    if capital_line < float(cfg.min_line_cap):
         return None, "min_cap"
 
     if capital_line > remaining_budget:
         qty = int(remaining_budget / cost_unit)
         capital_line = cost_unit * qty
-        if qty < 1 or capital_line < min_line_cap:
+        if qty < 1 or capital_line < float(cfg.min_line_cap):
             return None, "budget"
-
-    live_min_margin = float(
-        desk_params.live_min_margin
-        if desk_params.live_min_margin is not None
-        else desk_params.min_margin
-    )
-    allow_new_buy = passes_desk and (live_exec_margin >= live_min_margin)
 
     return {
         "qty": qty,
-        "target_sell": projected_sell,
-        "allow_new_buy": allow_new_buy,
         "capital": capital_line,
-        "profit": net_profit_unit * qty,
+        "profit": realized_profit_unit * qty,
     }, None
-
 
 def _v3_allocate_desk_rows(
     candidates: pd.DataFrame,
     desk: Desk,
     budget: float,
-    market_telemetry: dict,
+    *,
+    check_esi_books: bool = False,
 ) -> tuple[float, list[int]]:
-    """Assembles ledger row dicts for ranked candidates up to the desk ISK budget."""
     ledger_rows: list[dict] = []
     allocated_cap = 0.0
     new_claimed_ids: list[int] = []
@@ -362,17 +622,14 @@ def _v3_allocate_desk_rows(
         remaining_budget = budget - allocated_cap
         if remaining_budget <= 0:
             break
+
         tid = int(row["type_id"])
-        passes_desk = bool(row.get("passes_desk", False))
-        p_info = market_telemetry.get(str(tid)) or {}
-        pricing = _v3_price_candidate(row, desk, p_info)
+        pricing = _v3_price_candidate(row, desk)
         if pricing is None:
             skipped_price += 1
             continue
 
-        sizing, skip_reason = _v3_size_line_with_reason(
-            row, pricing, desk, passes_desk, remaining_budget
-        )
+        sizing, skip_reason = _v3_size_line_with_reason(row, pricing, desk, remaining_budget)
         if sizing is None:
             if skip_reason == "margin":
                 skipped_margin += 1
@@ -386,45 +643,56 @@ def _v3_allocate_desk_rows(
                 skipped_budget += 1
             continue
 
+        spike_ratio, _ = detect_volume_spike_7d(row)
         allocated_cap += sizing["capital"]
         new_claimed_ids.append(tid)
-        final_sell = float(sizing.get("target_sell") or pricing["target_sell"])
         ledger_rows.append({
             "type_id": tid,
             "name": row["item_name"],
             "qty": sizing["qty"],
-            "dump_freq": round(pricing["dump_freq"], 1),
+            "spike_ratio": spike_ratio,
             "target_buy": round(pricing["target_buy"], 2),
-            "target_sell": round(final_sell, 2),
+            "target_sell": round(pricing["target_sell"], 2),
             "net_margin": round(pricing["net_margin"], 2),
             "capital": round(sizing["capital"], 2),
             "profit": round(sizing["profit"], 2),
-            "allow_new_buy": bool(sizing.get("allow_new_buy", True)),
-            "supply_class": str(row.get("supply_class") or "LEGACY_V1"),
+            "supply_class": str(row.get("supply_class") or "UNKNOWN"),
         })
 
         if allocated_cap >= (budget * BUDGET_FILL_STOP_RATIO):
             break
 
-    _print_desk_ledger(desk.desk_type, ledger_rows, allocated_cap, budget)
+    daily_vol_map = (
+        dict(zip(candidates["type_id"].astype(int), candidates["daily_vol_30d"].fillna(10.0)))
+        if check_esi_books and not candidates.empty and "daily_vol_30d" in candidates.columns
+        else None
+    )
+    _print_desk_ledger(
+        desk.desk_type,
+        ledger_rows,
+        allocated_cap,
+        budget,
+        check_esi_books=check_esi_books,
+        daily_vol_map=daily_vol_map,
+    )
     print(
         f"[{desk.desk_type}] candidates={len(candidates)} "
-        f"allocated={allocated_cap/1e9:.2f}B / target={budget/1e9:.2f}B "
+        f"allocated={allocated_cap / 1e9:.2f}B / target={budget / 1e9:.2f}B "
         f"(skip price={skipped_price}, margin={skipped_margin}, "
         f"unit_cap={skipped_unit_cap}, flow={skipped_flow}, "
         f"min_cap={skipped_min_cap}, budget={skipped_budget})"
     )
-    # TODO - desk.persist_ledger(ledger_rows)
     return allocated_cap, new_claimed_ids
 
 
 def _v3_generate_desk_ledger(
     df: pd.DataFrame,
     budget: float,
-    market_telemetry: dict,
-    claimed_ids: set,
+    claimed_ids: set[int],
     scale_factor: float,
     desk: Desk,
+    *,
+    check_esi_books: bool = False,
 ) -> tuple[list[int], float]:
     candidates = _v3_select_candidates(df, desk, scale_factor)
     if claimed_ids and "type_id" in candidates.columns:
@@ -433,7 +701,7 @@ def _v3_generate_desk_ledger(
         candidates=candidates,
         desk=desk,
         budget=budget,
-        market_telemetry=market_telemetry,
+        check_esi_books=check_esi_books,
     )
     return new_claimed_ids, allocated_cap
 
@@ -443,19 +711,24 @@ def v3_run_pipeline(
     total_budget: float,
     market_telemetry: dict,
     target_desks: list[str],
+    *,
+    check_esi_books: bool = False,
 ) -> dict[str, tuple[list[int], float]]:
     """
     Executes the multi-desk waterfall in priority order (hold -> tactical -> evergreen).
+    `market_telemetry` is kept in the signature for caller compatibility during the fundamental pass.
     """
+    _ = market_telemetry
     claimed_ids: set[int] = set()
     outcomes: dict[str, tuple[list[int], float]] = {}
     carryover = 0.0
     scale_factor = max(1.0, min(2.5, total_budget / 50.0e9))
+
     base_summary = " | ".join(
-        f"{d.capitalize()} {(total_budget * Desk(desk_type=d).ratio)/1e9:.2f}B"
+        f"{d.capitalize()} {(total_budget * Desk(desk_type=d).ratio) / 1e9:.2f}B"
         for d in target_desks
     )
-    print(f"\n=== Running Dynamic Multi-Desk Waterfall ({total_budget/1e9:.2f}B ISK Portfolio) ===")
+    print(f"\n=== Running Dynamic Multi-Desk Waterfall ({total_budget / 1e9:.2f}B ISK Portfolio) ===")
     print(f"[*] Base Allocation Targets: {base_summary}")
 
     for d in target_desks:
@@ -464,10 +737,10 @@ def v3_run_pipeline(
         ids, deployed_cap = _v3_generate_desk_ledger(
             df_enriched,
             target_budget,
-            market_telemetry,
             claimed_ids,
             scale_factor,
             desk=desk,
+            check_esi_books=check_esi_books,
         )
         claimed_ids.update(ids)
         carryover = max(0.0, target_budget - deployed_cap)
@@ -475,6 +748,164 @@ def v3_run_pipeline(
 
     total_deployed = sum(cap for _, cap in outcomes.values())
     counts_summary = ", ".join(f"{len(outcomes[d][0])} {d.capitalize()}" for d in target_desks)
+
     print(f"\n=== Waterfall Complete: {counts_summary} ===")
-    print(f"[+] Total Portfolio Deployed: {total_deployed/1e9:.2f}B / {total_budget/1e9:.2f}B ISK ({(total_deployed/total_budget)*100:.1f}%)")
+    print(
+        f"[+] Total Portfolio Deployed: {total_deployed / 1e9:.2f}B / {total_budget / 1e9:.2f}B ISK "
+        f"({(total_deployed / total_budget) * 100:.1f}%)"
+    )
     return outcomes
+
+def build_swing_stability_query(qcfg: UniverseQueryConfig = UNIVERSE_QUERY_CONFIG) -> str:
+    """
+    Computes daily high-low spread consistency, recent spread shifts, and price
+    swing/cyclicality metrics from `forge_market_history`.
+    """
+    lookback_days = max(int(qcfg.history_lookback_days), 60)
+    return f"""
+    WITH max_ref AS (
+        SELECT MAX(date) AS max_dt
+        FROM forge_market_history
+        WHERE volume > 0
+    ),
+    daily_series AS (
+        SELECT
+            h.type_id,
+            h.date,
+            r.max_dt,
+            h.lowest,
+            h.highest,
+            h.average,
+            h.volume,
+            (h.highest - h.lowest) / NULLIF(h.average, 0) AS daily_spread,
+            h.average - LAG(h.average) OVER (
+                PARTITION BY h.type_id ORDER BY h.date
+            ) AS d_avg
+        FROM forge_market_history h
+        CROSS JOIN max_ref r
+        WHERE h.volume > 0
+          AND h.average > 0
+          AND h.date >= r.max_dt - INTERVAL {lookback_days} DAY
+    ),
+    daily_flips AS (
+        SELECT
+            *,
+            CASE
+                WHEN d_avg > 0 AND LAG(d_avg) OVER (PARTITION BY type_id ORDER BY date) < 0 THEN 1
+                WHEN d_avg < 0 AND LAG(d_avg) OVER (PARTITION BY type_id ORDER BY date) > 0 THEN 1
+                ELSE 0
+            END AS reversal_flag
+        FROM daily_series
+    )
+    SELECT
+        type_id,
+        AVG(daily_spread) FILTER (
+            WHERE date >= max_dt - INTERVAL {qcfg.short_lookback_days} DAY
+        ) * 100.0 AS hl_spread_7d_pct,
+        AVG(daily_spread) FILTER (
+            WHERE date >= max_dt - INTERVAL {qcfg.medium_lookback_days} DAY
+        ) * 100.0 AS hl_spread_30d_pct,
+        STDDEV_SAMP(daily_spread) FILTER (
+            WHERE date >= max_dt - INTERVAL {qcfg.medium_lookback_days} DAY
+        ) * 100.0 AS hl_spread_std_30d_pct,
+        AVG(daily_spread) FILTER (
+            WHERE date >= max_dt - INTERVAL {qcfg.short_lookback_days} DAY
+        ) / NULLIF(
+            AVG(daily_spread) FILTER (
+                WHERE date >= max_dt - INTERVAL {qcfg.medium_lookback_days} DAY
+            ),
+            0
+        ) AS spread_shift_7_30,
+        (
+            AVG(daily_spread) FILTER (
+                WHERE date >= max_dt - INTERVAL {qcfg.short_lookback_days} DAY
+            )
+            - AVG(daily_spread) FILTER (
+                WHERE date >= max_dt - INTERVAL {qcfg.short_lookback_days * 2} DAY
+                  AND date < max_dt - INTERVAL {qcfg.short_lookback_days} DAY
+            )
+        ) * 100.0 AS spread_delta_wow_pct,
+        (
+            STDDEV_SAMP(average) FILTER (
+                WHERE date >= max_dt - INTERVAL {qcfg.floor_lookback_days} DAY
+            )
+        ) / NULLIF(
+            AVG(average) FILTER (
+                WHERE date >= max_dt - INTERVAL {qcfg.floor_lookback_days} DAY
+            ),
+            0
+        ) AS price_cv_14d,
+        (
+            STDDEV_SAMP(average) FILTER (
+                WHERE date >= max_dt - INTERVAL {qcfg.medium_lookback_days} DAY
+            )
+        ) / NULLIF(
+            AVG(average) FILTER (
+                WHERE date >= max_dt - INTERVAL {qcfg.medium_lookback_days} DAY
+            ),
+            0
+        ) AS price_cv_30d,
+        COALESCE(
+            SUM(reversal_flag) FILTER (
+                WHERE date >= max_dt - INTERVAL {qcfg.medium_lookback_days} DAY
+            ),
+            0
+        ) AS reversals_30d
+    FROM daily_flips
+    GROUP BY type_id
+    """
+
+
+def _merge_universe_analytics(
+    base_df: pd.DataFrame,
+    swing_df: pd.DataFrame,
+) -> pd.DataFrame:
+    df = base_df.copy()
+    if df.empty or swing_df is None or swing_df.empty:
+        return df
+
+    df["type_id"] = df["type_id"].astype("int64")
+    right = swing_df.copy()
+    right["type_id"] = right["type_id"].astype("int64")
+
+    overlap = [c for c in right.columns if c in df.columns and c != "type_id"]
+    if overlap:
+        right = right.drop(columns=overlap)
+
+    merged = df.merge(right, on="type_id", how="left")
+
+    zero_cols = [
+        "hl_spread_7d_pct",
+        "hl_spread_30d_pct",
+        "hl_spread_std_30d_pct",
+        "spread_delta_wow_pct",
+        "price_cv_14d",
+        "price_cv_30d",
+        "reversals_30d",
+    ]
+    for col in zero_cols:
+        if col in merged.columns:
+            merged[col] = merged[col].fillna(0.0)
+
+    if "spread_shift_7_30" in merged.columns:
+        merged["spread_shift_7_30"] = merged["spread_shift_7_30"].fillna(1.0)
+
+    if "reversals_30d" in merged.columns:
+        merged["reversals_30d"] = merged["reversals_30d"].astype("int64")
+
+    return merged
+
+
+def v3_load_market_universe(qcfg: UniverseQueryConfig = UNIVERSE_QUERY_CONFIG) -> pd.DataFrame:
+    """Loads the candidate market universe DataFrame from analytics + attached SDE."""
+    base_df = query_analytics_df(
+        build_market_universe_query(qcfg),
+        read_only=True,
+        attach_sde=True,
+    )
+    swing_df = query_analytics_df(
+        build_swing_stability_query(qcfg),
+        read_only=True,
+        attach_sde=False,
+    )
+    return _merge_universe_analytics(base_df, swing_df)

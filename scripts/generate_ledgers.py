@@ -42,7 +42,10 @@ from services.strategy_versions import (
     v2_select_desk_candidates as select_candidates,
 )
 from services.accounting import load_recent_losing_typeids
-from services.v3_engine import v3_run_pipeline
+from services.v3_engine import (
+    v3_load_market_universe,
+    v3_run_pipeline
+)
 
 def resolve_dynamic_budget(capital_arg: str) -> float:
     """
@@ -235,6 +238,7 @@ def run_waterfall(
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser()
+    parser.add_argument("--esi", default=False, help="Enable live ESI book audit (true/false)")
     parser.add_argument("--desk", default="all", choices=["evergreen", "tactical", "hold", "all"])
     parser.add_argument("--capital", default="auto", help="Total portfolio capital in billions or 'auto' (e.g. 50.0, 89.5, 120.0, auto)")
     parser.add_argument("--engine", default="v2", choices=["v2", "v3"])
@@ -243,16 +247,19 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 def main(argv: list[str] | None = None) -> None:
     args = parse_args(argv)
     total_budget = resolve_dynamic_budget(args.capital)
-    market_telemetry = load_cached_market_telemetry()
-    df = load_market_universe()
+    check_esi_books = args.esi
 
-    target_desks = list(DESK_ORDER) if args.desk == "all" else {args.desk}
+    target_desks = set(DESK_ORDER) if args.desk == "all" else {args.desk}
     shared_snapshot_time = datetime.datetime.now(datetime.timezone.utc).replace(microsecond=0)
 
     if args.engine == "v3":
+            df = v3_load_market_universe()
+            market_telemetry = None
             df_enriched = enrich_universe(df, SQLITE_PATH, DUCKDB_PATH)
-            v3_run_pipeline(df_enriched, total_budget, market_telemetry, target_desks)
+            v3_run_pipeline(df_enriched, total_budget, market_telemetry, list(target_desks), check_esi_books=check_esi_books)
     else:
+        market_telemetry = load_cached_market_telemetry()
+        df = load_market_universe()
         run_waterfall(
             df,
             total_budget,

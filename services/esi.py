@@ -672,3 +672,43 @@ def fetch_jita_book_depth(type_id: int, daily_vol_30d: float = 10.0) -> tuple[in
     except (KeyError, TypeError, ValueError) as exc:
         print(f"[!] Malformed book depth payload for type_id={type_id}: {exc}")
         return type_id, 0.0, compute_book_depth_stats([], daily_vol_30d)
+
+def inspect_ledger_books(
+    items: list[dict],
+    daily_vol_map: dict[int, float] | None = None,
+    max_workers: int = 8,
+) -> list[dict]:
+    """
+    Fetches live Jita book depth for ledger items (`type_id`, `name`, `target_buy`, `target_sell`)
+    and returns a summary list for quick inspection.
+    """
+    vol_lookup = daily_vol_map or {}
+    clean_items = [item for item in (items or []) if item.get("type_id")]
+    if not clean_items:
+        return []
+
+    def _check_one(item: dict) -> dict:
+        tid = int(item["type_id"])
+        vol_30d = float(vol_lookup.get(tid, 10.0) or 10.0)
+        _, top_buy, depth = fetch_jita_book_depth(tid, daily_vol_30d=vol_30d)
+        lowest_ask = float(depth.get("lowest_ask") or 0.0)
+        top_buy_val = float(top_buy or 0.0)
+        spread_pct = (
+            ((lowest_ask - top_buy_val) / lowest_ask) * 100.0
+            if lowest_ask > 0 and top_buy_val > 0
+            else None
+        )
+        return {
+            "type_id": tid,
+            "name": item.get("name", ""),
+            "top_buy": round(top_buy_val, 2),
+            "lowest_ask": round(lowest_ask, 2),
+            "live_spread_pct": round(spread_pct, 1) if spread_pct is not None else None,
+            "ask_days": depth.get("ask_days_of_supply", 0.0),
+            "thin_lowball": bool(depth.get("is_thin_lowball", False)),
+            "target_buy": item.get("target_buy"),
+            "target_sell": item.get("target_sell"),
+        }
+
+    with ThreadPoolExecutor(max_workers=max_workers) as pool:
+        return list(pool.map(_check_one, clean_items))

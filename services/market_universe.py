@@ -64,6 +64,7 @@ def build_market_universe_query(qcfg: UniverseQueryConfig = UNIVERSE_QUERY_CONFI
     metrics_7d AS (
         SELECT
             type_id,
+            AVG(volume) AS daily_vol_7d,
             SUM(average * volume) / NULLIF(SUM(volume), 0) AS vwap_7d,
             MIN(lowest) AS min_low_7d
         FROM forge_market_history
@@ -89,6 +90,7 @@ def build_market_universe_query(qcfg: UniverseQueryConfig = UNIVERSE_QUERY_CONFI
         l.vwap_180d / 1e6 AS price_m_180d,
         m.vwap_30d / 1e6 AS price_m_30d,
         w.vwap_7d / 1e6 AS price_m_7d,
+        w.daily_vol_7d,
         f.min_low_14d / 1e6 AS min_low_m_14d,
         f.p20_low_30d / 1e6 AS p20_low_m_30d,
         m.daily_vol_30d,
