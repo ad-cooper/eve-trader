@@ -256,7 +256,8 @@ def main(argv: list[str] | None = None) -> None:
             df = v3_load_market_universe()
             market_telemetry = None
             df_enriched = enrich_universe(df, SQLITE_PATH, DUCKDB_PATH)
-            v3_run_pipeline(df_enriched, total_budget, market_telemetry, list(target_desks), check_esi_books=check_esi_books)
+            target_desks = [d for d in DESK_ORDER if d == args.desk] if args.desk != "all" else list(DESK_ORDER)
+            v3_run_pipeline(df_enriched, total_budget, market_telemetry, target_desks, check_esi_books=check_esi_books)
     else:
         market_telemetry = load_cached_market_telemetry()
         df = load_market_universe()
