@@ -253,18 +253,27 @@ def v2_select_desk_candidates(
         if "active_days_30d" in df.columns
         else pd.Series(30, index=df.index)
     )
+    vwap_ratio_180d = (
+        (df["price_m_30d"] / df["price_m_180d"].replace(0, float("nan"))).fillna(1.0)
+        if "price_m_180d" in df.columns
+        else pd.Series(1.0, index=df.index)
+    )
     if desk_type == "evergreen":
         desk_mask &= (
-            (df["daily_vol_30d"] >= cfg.min_daily_vol)
+            (df["total_history_days"] >= 30)
+            & (df["daily_vol_30d"] >= cfg.min_daily_vol)
             & (active_days >= 20)
-            & (trend_ratio_7d >= scfg.dip_ratio_7d_30d)
+            & (trend_ratio_7d >= 0.90)
+            & (vwap_ratio_180d <= 1.25)
             & ((s_class == "MANUFACTURED") | ((df["daily_turnover_m"] >= scfg.turnover_archetype_floor_m * 2.5) & (active_days >= 24)))
         )
     elif desk_type == "tactical":
         desk_mask &= (
-            (df["daily_vol_30d"] >= scfg.tactical_min_daily_vol)
+            (df["total_history_days"] >= 30)
+            & (df["daily_vol_30d"] >= scfg.tactical_min_daily_vol)
             & (active_days >= 15)
-            & (trend_ratio_7d >= scfg.dip_ratio_7d_30d)
+            & (trend_ratio_7d >= 0.88)
+            & (vwap_ratio_180d <= 1.25)
             & (df["dump_freq_pct"] >= max(scfg.min_dump_freq_floor_pct, cfg.min_dump_freq_pct - scfg.dump_freq_floor_offset_pct))
             & (s_class.isin(["LP_FACTION", "FARMED_RNG"]) | (df["dump_freq_pct"] >= scfg.non_archetype_min_dump_freq_pct))
         )
@@ -379,7 +388,7 @@ def v2_evaluate_order_action(
         live_margin = calc_projected_margin(my_price, float(live_ask))
         if live_margin < 0.0:
             return "CANCEL_OVERPRICED", f"UNDERWATER VS LIVE ASK ({live_margin:.1f}% - CANCEL)"
-        if not is_thin_inelastic:
+        if not is_thin_inelastic or live_margin < cancel_floor:
             effective_sell = min(t_sell, float(live_ask))
         else:
             effective_sell = t_sell
@@ -444,13 +453,16 @@ def v2_evaluate_sell_collision(
     active_qty = sum(o["volume_remain"] for o in active_orders)
     is_undercut = bool(lowest_ask and lowest_ask < (min_active_price - eve_tick(lowest_ask)))
 
+    from services.desk import Desk
+    desk_cfg = Desk.get_desk_profile((desk or "tactical").lower())
+    thin_hold_limit_days = min(3.0, desk_cfg.max_hold_days * 0.25)
     days_held = float((hold_meta or {}).get("days_held", 0.0))
     if (
         is_undercut
         and ask_days_of_supply is not None
         and ask_days_of_supply < 0.35
         and supply_class in ("LP_FACTION", "FARMED_RNG")
-        and days_held <= 7.0
+        and days_held <= thin_hold_limit_days
     ):
         return (
             "HOLD WALL (THIN LOWBALL)",
