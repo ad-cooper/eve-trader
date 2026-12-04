@@ -57,74 +57,10 @@ from services.v3_engine import (
     passes_desk_range_position,
     passes_desk_recent_flow,
     passes_desk_swing_and_spread,
-    passes_tactical_loss_guard,
 )
 
 DESK_RATIOS = {k: cfg.ratio for k, cfg in DESK_PROFILES.items()}
 
-def summarize_replay_statuses(trades: list[dict]) -> dict[str, float | int]:
-    """Splits replay P&L into closed trades, TIME_STOP exits, and late-window OPEN_MTM positions."""
-    closed_trades = [t for t in trades if t.get("status") != "OPEN_MTM"]
-    open_trades = [t for t in trades if t.get("status") == "OPEN_MTM"]
-    time_stops = [t for t in trades if t.get("status") == "TIME_STOP"]
-
-    closed_realized_pnl = sum(float(t.get("realized_pnl") or 0.0) for t in closed_trades)
-    time_stop_pnl = sum(float(t.get("realized_pnl") or 0.0) for t in time_stops)
-    open_mtm_pnl = sum(float(t.get("mtm_pnl") or 0.0) for t in open_trades)
-
-    return {
-        "closed_count": len(closed_trades),
-        "closed_realized_pnl": closed_realized_pnl,
-        "time_stop_count": len(time_stops),
-        "time_stop_pnl": time_stop_pnl,
-        "open_mtm_count": len(open_trades),
-        "open_mtm_pnl": open_mtm_pnl,
-    }
-
-def first_v3_blocker(row: pd.Series, desk_name: str, cfg, scfg) -> str:
-    """Returns the first v3 selection or sizing gate that rejects `row` on `desk_name`."""
-    s_class = str(row.get("supply_class") or "UNKNOWN")
-    turnover_m = float(row.get("daily_turnover_m") or 0.0)
-    dump_freq = float(row.get("dump_freq_pct") or 0.0)
-    p_30d = float(row.get("price_m_30d") or 0.0)
-    p_180d = float(row.get("price_m_180d") or 0.0)
-    price_val = float(row.get(cfg.price_col) or 0.0)
-
-    if not (cfg.min_price_m <= price_val <= cfg.max_price_m):
-        return "price_range"
-
-    if desk_name == "evergreen":
-        arch_ok = (s_class == "MANUFACTURED") or (turnover_m >= scfg.turnover_archetype_floor_m)
-    elif desk_name == "tactical":
-        arch_ok = (s_class in ("LP_FACTION", "FARMED_RNG")) or (dump_freq >= scfg.non_archetype_min_dump_freq_pct)
-    else:
-        ratio_cap = cfg.max_vwap_ratio_180d if cfg.max_vwap_ratio_180d is not None else 0.90
-        inelastic_hold = (p_30d <= (p_180d * ratio_cap)) and (s_class in ("FARMED_RNG", "LP_FACTION"))
-        deep_mfg_hold = (
-            p_30d <= (p_180d * min(scfg.hold_deep_mfg_ratio_cap, ratio_cap - scfg.hold_deep_mfg_ratio_offset))
-        ) and (s_class == "MANUFACTURED")
-        arch_ok = inelastic_hold or deep_mfg_hold
-
-    if not arch_ok:
-        return "archetype"
-    if not passes_desk_basic_checks(row, desk_name):
-        return "basic"
-    if not passes_desk_price_trend(row, desk_name):
-        return "trend"
-    if not passes_desk_range_position(row, desk_name):
-        return "range"
-    if not passes_desk_flow_pressure(row, desk_name):
-        return "flow_pressure"
-    if not passes_desk_liquidity_history(row, desk_name):
-        return "liquidity_history"
-    if not passes_desk_recent_flow(row, desk_name):
-        return "recent_flow"
-    if not passes_desk_swing_and_spread(row, desk_name):
-        return "swing_and_spread"
-    if desk_name == "tactical" and not passes_tactical_loss_guard(row):
-        return "tactical_loss_guard"
-
-    return "passed_filters"
 
 def load_sde_item_metadata(sqlite_path: str = SQLITE_PATH) -> pd.DataFrame:
     """Loads published marketable item metadata from SDE SQLite once for fast point-in-time joins."""
@@ -627,17 +563,6 @@ def simulate_v3_on_date(
             if remaining_budget <= 0:
                 break
 
-            blocker = first_v3_blocker(row, desk_name, cfg, scfg)
-            if blocker != "passed_filters":
-                records.append({
-                    "as_of_date": as_of_date,
-                    "desk": desk_name,
-                    "type_id": int(row["type_id"]),
-                    "name": row["item_name"],
-                    "blocker": blocker,
-                })
-                continue
-
             tid = int(row["type_id"])
             pricing = _v3_price_candidate(row, desk)
             if pricing is None:
@@ -847,7 +772,6 @@ def audit_missed_winners_v3(
             continue
 
         blocker = diagnose_rejection_reason_v3(row, bench_desk, bool(base_mask.loc[idx]), picked_by_desk)
-        blocker = first_v3_blocker(row, bench_desk, cfg, cfg.selection)
         missed_records.append({
             "as_of_date": as_of_date,
             "desk": bench_desk.upper(),
@@ -991,13 +915,7 @@ def print_replay_report_v3(report: dict) -> None:
             f"{desk.upper():<10} | {n_orders:>6} | {fill_pct:>5.1f}% | {hit_pct:>5.1f}% | "
             f"{tp_pct:>4.1f}% | {stop_pct:>5.1f}% | {deployed/1e9:>8.2f}B | {realized/1e9:>+10.2f}B | {roi:>11.2f}%"
         )
-    trades_list = df_trades.to_dict("records") if df_trades is not None and not df_trades.empty else []
-    stats = summarize_replay_statuses(trades_list)
-    print(
-        f"  CLOSED ({stats['closed_count']} trades): {stats['closed_realized_pnl'] / 1e9:+.2f}B realized "
-        f"| TIME_STOP ({stats['time_stop_count']}): {stats['time_stop_pnl'] / 1e9:+.2f}B "
-        f"| OPEN_MTM ({stats['open_mtm_count']}): {stats['open_mtm_pnl'] / 1e9:+.2f}B"
-    )
+
     print("-" * len(header))
     filled_all = df_trades[df_trades["filled_qty"] > 0]
     deployed_all = float(filled_all["deployed_capital"].sum())

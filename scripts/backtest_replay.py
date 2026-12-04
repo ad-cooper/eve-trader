@@ -742,35 +742,7 @@ def print_replay_report(report: dict) -> None:
         f"  TOTAL   : {len(filled_all):>4}/{len(df_trades):<4} filled | Deployed: {deployed_all/1e9:>7.2f}B | "
         f"Realized P&L: {realized_all/1e9:>+7.2f}B ({roi_all:>+6.2f}% ROI) | Total MTM P&L: {mtm_all/1e9:>+7.2f}B"
     )
-    closed_all = df_trades[(df_trades["filled_qty"] > 0) & (df_trades["status"] != "OPEN_MTM")]
-    open_all = df_trades[(df_trades["filled_qty"] > 0) & (df_trades["status"] == "OPEN_MTM")]
-    stops_all = df_trades[(df_trades["filled_qty"] > 0) & (df_trades["status"] == "TIME_STOP")]
 
-    closed_realized = float(closed_all["realized_pnl"].sum()) if not closed_all.empty else 0.0
-    stops_realized = float(stops_all["realized_pnl"].sum()) if not stops_all.empty else 0.0
-    open_mtm = float(open_all["mtm_pnl"].sum()) if not open_all.empty else 0.0
-
-    print(
-        f"  CLOSED ({len(closed_all)} trades): {closed_realized/1e9:+.2f}B realized "
-        f"| TIME_STOP ({len(stops_all)}): {stops_realized/1e9:+.2f}B "
-        f"| OPEN_MTM ({len(open_all)}): {open_mtm/1e9:+.2f}B"
-    )
-
-    if not filled_all.empty:
-        worst = filled_all.sort_values("mtm_pnl", ascending=True).head(15)
-        print("\n=== TOP 15 BIGGEST LOSSES (BY TOTAL MTM P&L) ===")
-        w_header = (
-            f"{'DATE':<10} | {'DESK':<9} | {'TYPEID':>7} | {'ITEM NAME':<30} | "
-            f"{'STATUS':<10} | {'REALIZED':>10} | {'MTM PNL':>10} | {'ROI':>7}"
-        )
-        print(w_header)
-        print("-" * len(w_header))
-        for _, r in worst.iterrows():
-            print(
-                f"{str(r['as_of_date']):<10} | {str(r['desk_type']).upper():<9} | {int(r['type_id']):>7} | "
-                f"{str(r['name'])[:30]:<30} | {str(r['status']):<10} | "
-                f"{float(r['realized_pnl'])/1e6:>+8.1f}M | {float(r['mtm_pnl'])/1e6:>+8.1f}M | {float(r['roi_pct']):>6.1f}%"
-            )
     if not missed:
         print("\n[*] No major missed winners (>15M realized profit) found outside selected portfolios.")
         return

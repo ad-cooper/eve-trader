@@ -20,24 +20,6 @@ from services.market_universe import (
     load_market_universe    
 )
 
-def _v3_risk_scaled_qty(row: pd.Series, base_qty: int, desk_type: str) -> int:
-    if base_qty <= 1:
-        return base_qty
-    cv_14d = float(row.get("price_cv_14d") or 0.0)
-    vol_7d = float(row.get("daily_vol_7d") or 0.0)
-    vol_30d = float(row.get("daily_vol_30d") or 0.0)
-
-    scale = 1.0
-    if cv_14d > 0.12:
-        scale *= max(0.40, 1.0 - (cv_14d - 0.12) * 3.0)
-    if vol_30d > 0.0 and vol_7d > 0.0 and (vol_7d / vol_30d) < 0.75:
-        scale *= 0.65
-
-    if desk_type == "evergreen" and cv_14d > 0.15:
-        scale *= 0.60
-
-    return max(1, int(math.floor(base_qty * scale)))
-
 def passes_tactical_loss_guard(row: pd.Series) -> bool:
     """
     Filters out Tactical candidates with sharp recent price breakdown or
@@ -185,13 +167,15 @@ def has_min_spread_vol(row: pd.Series, min_score: float) -> bool:
         return False
     return (spread_pct * daily_vol) >= min_score
 
+
 def passes_desk_basic_checks(row: pd.Series, desk_type: str) -> bool:
     if desk_type == "evergreen":
-        return has_min_active_days(row, 20) and has_min_spread_vol(row, 75.0)
+        return has_min_active_days(row, 20) and has_min_spread_vol(row, 250.0)
     if desk_type == "tactical":
-        return has_min_active_days(row, 15) and has_min_spread_vol(row, 25.0)
+        return has_min_active_days(row, 15) and has_min_spread_vol(row, 100.0)
     # hold: multi-day/week horizon relies on activity and volume rather than tight spread
     return has_min_active_days(row, 10) and (float(row.get("daily_vol_30d") or 0) > 0)
+
 
 def price_ratio_7d_vs_30d(row: pd.Series) -> float:
     """Returns 7d VWAP / 30d VWAP, or 1.0 if 30d VWAP is missing/zero."""
@@ -278,12 +262,12 @@ def passes_desk_recent_flow(row: pd.Series, desk_type: str, min_ratio: float = 0
 def _passes_all_desk_fundamental_checks(row: pd.Series, desk_type: str) -> bool:
     return (
         passes_desk_basic_checks(row, desk_type)
-        and passes_desk_swing_and_spread(row, desk_type)
         and passes_desk_liquidity_history(row, desk_type)
         and passes_desk_price_trend(row, desk_type)
         and passes_desk_range_position(row, desk_type)
         and passes_desk_flow_pressure(row, desk_type)
         and passes_desk_recent_flow(row, desk_type)
+        and passes_desk_swing_and_spread(row, desk_type)
         and (desk_type != "tactical" or passes_tactical_loss_guard(row))
     )
 
@@ -553,10 +537,7 @@ def _v3_price_candidate(
 
     if target_buy <= 0 or target_sell <= target_buy:
         return None
-    # If 7d VWAP is >15% above 30d VWAP (recent spike),
-    # discount target_buy a bit more so you don't buy at a fresh peak before a fade.
-    if vwap_30d > 0 and vwap_7d > 0 and (vwap_7d / vwap_30d) > 1.15:
-        target_buy *= 0.92
+
     cost_unit = calc_unit_cost(target_buy)
     proceeds_unit = calc_net_proceeds(target_sell)
     net_profit_unit = proceeds_unit - cost_unit
@@ -602,7 +583,6 @@ def _v3_size_line_with_reason(
 
     max_cap_qty = max(1, int(float(cfg.max_line_cap) / cost_unit))
     qty = min(capturable_qty, max_cap_qty)
-    qty = _v3_risk_scaled_qty(row, qty, desk.desk_type)
 
     capital_line = cost_unit * qty
     if capital_line < float(cfg.min_line_cap):
@@ -670,7 +650,6 @@ def _v3_allocate_desk_rows(
             "type_id": tid,
             "name": row["item_name"],
             "qty": sizing["qty"],
-            "dump_freq": round(float(row.get("dump_freq_pct") or 0.0), 1),
             "spike_ratio": spike_ratio,
             "target_buy": round(pricing["target_buy"], 2),
             "target_sell": round(pricing["target_sell"], 2),
@@ -702,13 +681,6 @@ def _v3_allocate_desk_rows(
         f"(skip price={skipped_price}, margin={skipped_margin}, "
         f"unit_cap={skipped_unit_cap}, flow={skipped_flow}, "
         f"min_cap={skipped_min_cap}, budget={skipped_budget})"
-    )
-    desk.persist_ledger(
-        ledger_rows=ledger_rows,
-        allocated_cap=allocated_cap,
-        budget=budget,
-        sticky_kept=0,
-        snapshot_time=None,
     )
     return allocated_cap, new_claimed_ids
 
