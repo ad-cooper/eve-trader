@@ -60,9 +60,12 @@ def query_historical_buys_by_names(item_names: list[str], limit_per_item: int = 
     GROUP BY item_name;
     """
     out: dict[str, dict] = {}
-    with open_analytics_connection(read_only=True, attach_sde=False) as con:
-        for iname, avg_p, first_dt in con.execute(sql).fetchall():
-            out[iname] = {"avg_price": float(avg_p or 0.0), "first_date": first_dt}
+    try:
+        with open_analytics_connection(read_only=True, attach_sde=False) as con:
+            for iname, avg_p, first_dt in con.execute(sql).fetchall():
+                out[iname] = {"avg_price": float(avg_p or 0.0), "first_date": first_dt}
+    except duckdb.CatalogException:
+        return {}
     return out
 
 
