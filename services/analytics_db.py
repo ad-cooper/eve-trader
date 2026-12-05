@@ -1,25 +1,30 @@
 import datetime
 import duckdb
 import pandas as pd
+import threading
 
 from contextlib import contextmanager
 from constants import DUCKDB_PATH, SQLITE_PATH
 
+_DB_LOCK = threading.RLock()
+
 @contextmanager
 def open_analytics_connection(
-    read_only: bool = True,
+    read_only: bool = False,
     attach_sde: bool = True,
     db_path: str = DUCKDB_PATH,
     sde_path: str = SQLITE_PATH,
 ):
-    con = duckdb.connect(str(db_path), read_only=read_only)
-    try:
-        if attach_sde and sde_path:
-            con.execute(f"ATTACH '{sde_path}' AS sde (TYPE SQLITE);")
-        yield con
-    finally:
-        con.close()
-
+    # Keep read_only consistent (e.g. False for single-service DB) and serialize
+    # access within the process so concurrent threads don't collide on the file.
+    with _DB_LOCK:
+        con = duckdb.connect(str(db_path), read_only=False)
+        try:
+            if attach_sde and sde_path:
+                con.execute(f"ATTACH '{sde_path}' AS sde (TYPE SQLITE);")
+            yield con
+        finally:
+            con.close()
 
 def query_analytics_df(
     sql: str,

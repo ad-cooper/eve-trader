@@ -187,41 +187,45 @@ def _persist_snapshot_and_prune(
         );
     """, [structure_id])
 
-
 def process_snapshot_diff(structure_id: int, raw_orders: List[Dict[str, Any]]) -> dict:
     """Diffs the current structure market scan against the previous scan in DuckDB."""
     with open_analytics_connection(read_only=False, attach_sde=False) as con:
         init_diff_schema(con)
 
-        now = _utc_now_naive()
-        now_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
+        now_utc = datetime.now(timezone.utc)
+        now = now_utc.replace(tzinfo=None)
+        now_ms = int(now_utc.timestamp() * 1000)
 
         current_sells = [
             {
                 "order_id": int(o["order_id"]),
-                "structure_id": structure_id,
+                "structure_id": int(structure_id),
                 "type_id": int(o["type_id"]),
                 "price": float(o["price"]),
                 "volume_remain": int(o["volume_remain"]),
                 "volume_total": int(o["volume_total"]),
                 "is_buy_order": bool(o["is_buy_order"]),
-                "issued": o["issued"].replace("T", " ").replace("Z", ""),
+                "issued": str(o.get("issued") or "").replace("T", " ").replace("Z", ""),
                 "duration": int(o["duration"]),
             }
-            for o in raw_orders if not o.get("is_buy_order")
+            for o in raw_orders
+            if not o.get("is_buy_order")
         ]
 
         df_new = pd.DataFrame(current_sells)
         if df_new.empty:
             return {"baseline": False, "events_detected": 0, "units_sold": 0, "gross_isk": 0.0}
 
-        last_meta = con.execute("""
+        last_meta = con.execute(
+            """
             SELECT snapshot_id, scan_time::TIMESTAMP
             FROM staging_snapshots_meta
             WHERE structure_id = ?
             ORDER BY scan_time DESC
             LIMIT 1;
-    """, [structure_id]).fetchall()
+            """,
+            [structure_id],
+        ).fetchall()
 
         if not last_meta:
             _persist_snapshot_and_prune(con, now_ms, structure_id, now, len(raw_orders), df_new)
@@ -241,15 +245,21 @@ def process_snapshot_diff(structure_id: int, raw_orders: List[Dict[str, Any]]) -
             print(f"[+] Gap was {hours_since:.1f}h (>12h) — saved fresh C-J6MT baseline snapshot.")
             return {"baseline": True, "reset_after_gap": round(hours_since, 2), "events_detected": 0, "units_sold": 0, "gross_isk": 0.0}
 
-        df_old = con.execute("""
+        df_old = con.execute(
+            """
             SELECT order_id, type_id, price, volume_remain, volume_total, issued::TIMESTAMP AS issued, duration
             FROM staging_order_snapshots
             WHERE snapshot_id = ?;
-    """, [prev_snapshot_id]).df()
+            """,
+            [prev_snapshot_id],
+        ).df()
 
         events = _detect_order_fill_events(structure_id, df_old, df_new, now, prev_scan_time)
         if events:
-            con.executemany("INSERT INTO staging_sales_events VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);", events)
+            con.executemany(
+                "INSERT INTO staging_sales_events VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);",
+                events,
+            )
 
         _persist_snapshot_and_prune(con, now_ms, structure_id, now, len(raw_orders), df_new)
 
