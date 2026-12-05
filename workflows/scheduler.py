@@ -3,6 +3,7 @@ import time
 import json
 import subprocess
 import threading
+import traceback
 from datetime import datetime, timezone
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 
@@ -80,7 +81,7 @@ def refresh_import_opportunities_job() -> None:
     try:
         scan_import_opportunities()
     except Exception as e:
-        print(f"[!] Background import scan error: {e}")
+        print(f"[!] Background import scan error: {e}\n{traceback.format_exc()}")
 
 
 def trigger_ledger_rebuild() -> dict:

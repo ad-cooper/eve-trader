@@ -76,9 +76,9 @@ def ensure_jita_asks(session: requests.Session, tids: list[int], jita_asks: dict
     still_missing = [tid for tid in missing if tid not in jita_asks]
     if still_missing:
         with ThreadPoolExecutor(max_workers=16) as ex:
-            futures = {ex.submit(extract_lowest_sell_for_station, session, tid): tid for tid in still_missing}
+            futures = {ex.submit(fetch_station_book_top, tid, session): tid for tid in still_missing}
             for fut in as_completed(futures):
-                tid, ask = fut.result()
+                tid, _, ask = fut.result()
                 jita_asks[tid] = float(ask) if (ask and ask > 0) else None
 
 def update_ledger_market_prices():
