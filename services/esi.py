@@ -42,31 +42,66 @@ def _esi_request_json(
     timeout: float | tuple[float, float] = 10.0,
     context: str = "",
     response_type: str = "json",
+    paginated: bool = False,
+    max_workers: int = 8,
 ):
     client = session if session is not None else get_esi_session()
     req_headers = dict(ESI_HEADERS)
     if headers:
         req_headers.update(headers)
     label = context or url
+    req_params = dict(params or {})
+
+    def _request_page(page_num: int | None):
+        if page_num is not None:
+            req_params["page"]: page_num
+        p_label = f"{label} page={page_num}" if page_num is not None else label
+        try:
+            res = client.request(
+                method=method.upper(),
+                url=url,
+                headers=req_headers,
+                params=req_params,
+                json=json_payload,
+                data=data,
+                timeout=timeout,
+            )
+            if res.status_code != 200:
+                print(f"[!] ESI {method.upper()} HTTP {res.status_code} ({p_label}): {res.text[:200]}")
+                return None, None
+            payload = res.text if response_type == "text" else res.json()
+            return payload, res.headers
+        except (requests.RequestException, ValueError, TypeError) as exc:
+            print(f"[!] ESI {method.upper()} failed ({p_label}): {exc}")
+            return None, None
+
+    if not paginated:
+        payload, _ = _request_page(None)
+        return payload
+
+    first_rows, first_headers = _request_page(1)
+    if not isinstance(first_rows, list):
+        return []
+
     try:
-        res = client.request(
-            method=method.upper(),
-            url=url,
-            headers=req_headers,
-            params=params,
-            json=json_payload,
-            data=data,
-            timeout=timeout,
-        )
-        if res.status_code != 200:
-            print(f"[!] ESI {method.upper()} HTTP {res.status_code} ({label}): {res.text[:200]}")
-            return None
-        if response_type == "text":
-            return res.text
-        return res.json()
-    except (requests.RequestException, ValueError, TypeError) as exc:
-        print(f"[!] ESI {method.upper()} failed ({label}): {exc}")
-        return None
+        total_pages = max(1, int((first_headers or {}).get("X-Pages", 1)))
+    except (ValueError, TypeError):
+        total_pages = 1
+
+    all_items: list = list(first_rows)
+    if total_pages <= 1:
+        return all_items
+
+    def _fetch_extra_page(p: int) -> list:
+        rows, _ = _request_page(p)
+        return rows if isinstance(rows, list) else []
+
+    workers = max(1, min(max_workers, total_pages - 1))
+    with ThreadPoolExecutor(max_workers=workers) as ex:
+        for rows in ex.map(_fetch_extra_page, range(2, total_pages + 1)):
+            all_items.extend(rows)
+
+    return all_items
     
 def create_esi_session() -> requests.Session:
     session = requests.Session()
@@ -270,23 +305,18 @@ def fetch_character_assets():
         return []
 
     char_id = tokens["character_id"]
-    all_assets = []
-    page = 1
     url = f"{ESI_BASE_URL}/characters/{char_id}/assets/"
-    while res := _esi_request_json(
+    all_assets = _esi_request_json(
         "GET",
         url,
-        params={"datasource": "tranquility", "page": page},
+        params={"datasource": "tranquility"},
         headers={"Authorization": f"Bearer {token}"},
-        context=f"fetch_character_assets() cid={char_id} page={page}",
-    ):
-        if not isinstance(res, list):
-            break
-        all_assets.extend(res)
-        page += 1
-    if not all_assets:
+        context=f"fetch_character_assets() cid={char_id}",
+        paginated=True,
+    )
+    if not isinstance(all_assets, list) or not all_assets:
         return []
-
+    
     jita_containers = {
         a["item_id"] for a in all_assets
         if a.get("location_id") == JITA_STATION_ID and a.get("location_flag") in ["Hangar", "Deliveries"]
@@ -397,25 +427,19 @@ def fetch_character_locations_stock(
     if not character_id or not access_token or not target_locs:
         return result
 
-    headers = {"Authorization": f"Bearer {access_token}"}
-    all_assets = []
-    page = 1
     assets_url = f"{ESI_BASE_URL}/characters/{character_id}/assets/"
-    while rows := _esi_request_json(
+    headers = {"Authorization": f"Bearer {access_token}"}
+    all_assets = _esi_request_json(
         "GET",
         assets_url,
         headers=headers,
-        params={"datasource": "tranquility", "page": page},
+        params={"datasource": "tranquility"},
         timeout=10,
-        context=f"locations_stock_assets cid={character_id} page={page}",
-    ):
-        if not isinstance(rows, list):
-            break
-        all_assets.extend(rows)
-        if len(rows) < 1000:
-            break
-        page += 1
-
+        context=f"locations_stock_assets cid={character_id}",
+        paginated=True,
+    )
+    if not isinstance(all_assets, list):
+        all_assets = []
     parent_map = {
         int(a["item_id"]): int(a["location_id"])
         for a in all_assets
@@ -481,32 +505,19 @@ def fetch_structure_order_book(structure_id: int, access_token: str) -> tuple[di
     req_headers["Authorization"] = f"Bearer {access_token}"
     url = f"{ESI_BASE_URL}/markets/structures/{structure_id}/"
 
-    first = client.get(
+    all_orders = _esi_request_json(
+        "GET",
         url,
+        session=client,
         headers=req_headers,
-        params={"datasource": "tranquility", "page": 1},
+        params={"datasource": "tranquility"},
         timeout=10,
+        context=f"structure_book sid={structure_id}",
+        paginated=True,
+        max_workers=8,
     )
-    first.raise_for_status()
-    total_pages = int(first.headers.get("X-Pages", 1))
-    all_orders = list(first.json())
-
-    if total_pages > 1:
-        def get_page(p: int):
-            rows = _esi_request_json(
-                "GET",
-                url,
-                session=client,
-                headers=req_headers,
-                params={"datasource": "tranquility", "page": p},
-                timeout=10,
-                context=f"structure_book sid={structure_id} page={p}",
-            )
-            return rows if isinstance(rows, list) else []
-
-        with ThreadPoolExecutor(max_workers=8) as ex:
-            for rows in ex.map(get_page, range(2, total_pages + 1)):
-                all_orders.extend(rows)
+    if not isinstance(all_orders, list):
+        all_orders = []
 
     book = {}
     for o in all_orders:
