@@ -130,6 +130,7 @@ def test_wallet_transactions_cache_avoids_duplicate_esi_calls(monkeypatch, tmp_p
     class DummyResp:
         status_code = 200
         text = ""
+        headers = {}
 
         def json(self):
             return [{"transaction_id": 1, "type_id": 34, "quantity": 100, "unit_price": 5.0, "is_buy": True}]
@@ -192,7 +193,7 @@ def test_daily_pipeline_orchestrates_all_steps(monkeypatch):
         return DummyCompleted()
 
     monkeypatch.setattr(dp.subprocess, "run", fake_subproc)
-    monkeypatch.setattr(dp, "fetch_character_orders", lambda: calls.append(("fetch_character_orders",)))
+    monkeypatch.setattr(dp, "fetch_character_orders", lambda force_refresh=False, **kw: calls.append(("fetch_character_orders",)))
     monkeypatch.setattr(dp, "update_ledger_market_prices", lambda: calls.append(("update_ledger_market_prices",)))
     monkeypatch.setattr(dp, "calculate_performance", lambda: calls.append(("calculate_performance",)))
     monkeypatch.setattr(dp, "scan_import_opportunities", lambda: calls.append(("scan_import_opportunities",)))

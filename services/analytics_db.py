@@ -18,7 +18,7 @@ def open_analytics_connection(
     # Keep read_only consistent (e.g. False for single-service DB) and serialize
     # access within the process so concurrent threads don't collide on the file.
     with _DB_LOCK:
-        con = duckdb.connect(str(db_path), read_only=False)
+        con = duckdb.connect(str(db_path), read_only=read_only)
         try:
             if attach_sde and sde_path:
                 con.execute(f"ATTACH '{sde_path}' AS sde (TYPE SQLITE);")
