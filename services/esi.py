@@ -54,7 +54,7 @@ def _esi_request_json(
 
     def _request_page(page_num: int | None):
         if page_num is not None:
-            req_params["page"]: page_num
+            req_params["page"] = page_num
         p_label = f"{label} page={page_num}" if page_num is not None else label
         try:
             res = client.request(
