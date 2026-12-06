@@ -42,6 +42,6 @@ async def sso_callback(code: str = None, state: str = None, error: str = None):
             status_code=400,
         )
 
-    fetch_character_orders()
+    fetch_character_orders(force_refresh=True)
     calculate_performance()
     return RedirectResponse("/", status_code=303)

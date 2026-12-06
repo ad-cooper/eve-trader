@@ -31,7 +31,7 @@ def api_ledgers_run():
 
 @router.post("/orders/sync-esi")
 async def sync_esi():
-    fetch_character_orders()
+    fetch_character_orders(force_refresh=True)
     calculate_performance()
     return {"status": "success"}
 

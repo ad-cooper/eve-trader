@@ -166,14 +166,40 @@ def resolve_character_equity(
         print(f"[*] Dynamic equity resolved: {wallet/1e9:.2f}B Liquid + {escrow/1e9:.2f}B Escrow = {total_equity/1e9:.2f}B ISK")
     return wallet, escrow, total_equity
 
-def fetch_character_orders():
+_MEM_ORDERS_CACHE: dict = {"character_id": None, "timestamp": 0.0, "orders": None}
+
+def fetch_character_orders(force_refresh: bool = False, max_age_seconds: int = 30):
     tokens = load_sso_tokens()
     if not tokens or not tokens.get("character_id"):
         return None
+    cid = int(tokens["character_id"])
+    now = time.time()
+
+    if not force_refresh:
+        if (
+            _MEM_ORDERS_CACHE.get("character_id") == cid
+            and _MEM_ORDERS_CACHE.get("orders") is not None
+            and (now - float(_MEM_ORDERS_CACHE.get("timestamp", 0.0))) < max_age_seconds
+        ):
+            return _MEM_ORDERS_CACHE["orders"]
+
+        if os.path.exists(ORDERS_CACHE_FILE):
+            try:
+                age = now - os.path.getmtime(ORDERS_CACHE_FILE)
+                if age < max_age_seconds:
+                    with open(ORDERS_CACHE_FILE, "r", encoding="utf-8") as f:
+                        cached = json.load(f)
+                    if isinstance(cached, dict) and ("buys" in cached or "sells" in cached):
+                        _MEM_ORDERS_CACHE.update({"character_id": cid, "timestamp": now, "orders": cached})
+                        return cached
+            except Exception:
+                pass
+
     token = get_valid_access_token()
     if not token:
-        return None
-    url = f"{ESI_BASE_URL}/characters/{tokens['character_id']}/orders/"
+        return _MEM_ORDERS_CACHE.get("orders")
+
+    url = f"{ESI_BASE_URL}/characters/{cid}/orders/"
     res = _esi_request_json(
         "GET",
         url,
@@ -181,20 +207,28 @@ def fetch_character_orders():
         headers={"Authorization": f"Bearer {token}"},
     )
     if not res:
-        return None
+        return _MEM_ORDERS_CACHE.get("orders")
+
     buys, sells = {}, {}
     escrow = 0.0
     for o in res:
         tid = o["type_id"]
-        info = {"order_id": o["order_id"], "price": o["price"], "volume_remain": o["volume_remain"], "volume_total": o.get("volume_total", o["volume_remain"]), "escrow": float(o.get("escrow") or (o["price"] * o["volume_remain"]))}
+        info = {
+            "order_id": o["order_id"],
+            "price": o["price"],
+            "volume_remain": o["volume_remain"],
+            "volume_total": o.get("volume_total", o["volume_remain"]),
+            "escrow": float(o.get("escrow") or (o["price"] * o["volume_remain"])),
+        }
         if o.get("is_buy_order"):
             buys[tid] = info
             escrow += o.get("escrow", o["price"] * o["volume_remain"])
         else:
             sells[tid] = info
+
     cache = {"buys": buys, "sells": sells, "count": len(res), "total_escrow": escrow}
-    with open(ORDERS_CACHE_FILE, "w") as f:
-        json.dump(cache, f, indent=2)
+    write_json(ORDERS_CACHE_FILE, cache)
+    _MEM_ORDERS_CACHE.update({"character_id": cid, "timestamp": now, "orders": cache})
     return cache
 
 _MEM_WALLET_BAL_CACHE: dict = {"character_id": None, "timestamp": 0.0, "balance": 0.0}
@@ -440,6 +474,7 @@ def fetch_character_locations_stock(
     )
     if not isinstance(all_assets, list):
         all_assets = []
+
     parent_map = {
         int(a["item_id"]): int(a["location_id"])
         for a in all_assets
@@ -620,6 +655,29 @@ def fetch_station_book_top(
     top_buy = extract_top_buy_for_station(orders=orders, station_id=station_id)
     lowest_sell = extract_lowest_sell_for_station(orders=orders, station_id=station_id)
     return type_id, top_buy, lowest_sell
+
+def fetch_station_books_top(
+    type_ids: list[int],
+    session: requests.Session | None = None,
+    station_id: int = JITA_STATION_ID,
+    region_id: int = REGION_THE_FORGE,
+    max_workers: int = 12,
+) -> dict[int, tuple[float, float]]:
+    """Fetches {type_id: (top_buy, lowest_sell)} across `type_ids` concurrently."""
+    unique_tids = sorted({int(t) for t in (type_ids or []) if t})
+    if not unique_tids:
+        return {}
+
+    client = session if session is not None else get_esi_session()
+    books: dict[int, tuple[float, float]] = {}
+    workers = max(1, min(max_workers, len(unique_tids)))
+    with ThreadPoolExecutor(max_workers=workers) as ex:
+        for tid, top_b, low_s in ex.map(
+            lambda t: fetch_station_book_top(t, session=client, station_id=station_id, region_id=region_id),
+            unique_tids,
+        ):
+            books[tid] = (float(top_b or 0.0), float(low_s or 0.0))
+    return books
 
 def fetch_universe_names(ids: list[int]) -> dict[int, str]:
     """Resolves EVE universe IDs to names via POST /universe/names/."""

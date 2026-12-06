@@ -25,6 +25,7 @@ from services.storage import get_desk_claimed_type_ids, read_json, write_json
 from workflows.imports.freight import calc_courier_freight, calc_hisec_optimal_split
 
 from constants import (
+    AMARR_STATION_ID,
     IMPORT_CACHE_FILE,
     JITA_STATION_ID
 )
@@ -557,7 +558,7 @@ def scan_import_opportunities(
 
     primary_name, primary_tok, primary_id = resolve_primary_character()
     jita_desk_tids = get_desk_claimed_type_ids()
-    primary_locs = fetch_character_locations_stock(primary_id, primary_tok, [JITA_STATION_ID, 60008494])
+    primary_locs = fetch_character_locations_stock(primary_id, primary_tok, [JITA_STATION_ID, AMARR_STATION_ID])
 
     for dest in IMPORT_DESTINATIONS:
         key = dest["key"]

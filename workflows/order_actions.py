@@ -11,7 +11,7 @@ from services.storage import (
 )
 from services.order_advisor import get_annotated_desks
 from services.esi import (
-    extract_top_buy_for_station,
+    fetch_station_book_top,
     fetch_character_orders,
     load_cached_assets,
     fetch_character_assets,
@@ -28,6 +28,7 @@ from services.accounting import (
     calc_projected_margin,
     calc_line_financials,
 )
+from services.v2_order_advisor import v2_get_order_actions
 
 
 def _get_hangar_buy_cancel_reasons(
@@ -189,8 +190,7 @@ def _evaluate_sell_order_action(
         "reason": f"UNDERCUT SELL (+{new_margin:.1f}%)" if ref_cost > 0 else "UNDERCUT TO TOP ASK",
     }
 
-
-def get_order_actions(desk: str = "all", refresh_live: bool = False) -> dict:
+def v1_get_order_actions(desk: str = "all", refresh_live: bool = False, version: str = "v1") -> dict:
     """
     Collects active SELL undercuts and BUY bid bumps separately from orders to cancel.
     """
@@ -234,7 +234,7 @@ def get_order_actions(desk: str = "all", refresh_live: bool = False) -> dict:
         })
         if active_tids:
             with ThreadPoolExecutor(max_workers=12) as ex:
-                for tid, top_b, low_s in ex.map(extract_top_buy_for_station, active_tids):
+                for tid, top_b, low_s in ex.map(fetch_station_book_top, active_tids):
                     live_books[tid] = (top_b, low_s)
 
     sell_bumps: list[dict] = []
@@ -353,3 +353,10 @@ def get_order_actions(desk: str = "all", refresh_live: bool = False) -> dict:
         "bumps": all_bumps,
         "cancels": cancels,
     }
+
+
+def get_order_actions(desk: str = "all", refresh_live: bool = False, version: str = "v1") -> dict:
+    if version == "v1":
+        return v1_get_order_actions(desk=desk, refresh_live=refresh_live)
+    else:
+        return v2_get_order_actions(desk=desk, refresh_live=refresh_live)

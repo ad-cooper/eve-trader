@@ -1,4 +1,6 @@
+import os
 import requests
+import time
 from datetime import datetime, timezone
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -15,7 +17,7 @@ from services.storage import (
 from services.accounting import calc_line_financials
 from services.esi import (
     create_esi_session as create_session,
-    extract_lowest_sell_for_station,
+    fetch_character_orders,
     fetch_station_book_top,
     fetch_wallet_transactions,
 )
@@ -28,7 +30,8 @@ from services.analytics_db import (
 
 from constants import (
     JITA_STATION_ID,
-    MARKET_CACHE_FILE
+    MARKET_CACHE_FILE,
+    ORDERS_CACHE_FILE
 )
 
 def load_cached_market_telemetry() -> dict:
