@@ -4,7 +4,7 @@ from services.esi import fetch_wallet_balance
 from services.accounting import load_performance
 from services.sso import load_sso_tokens
 from services.storage import load_cached_orders, load_sniper_deals
-from services.order_advisor import get_annotated_desks
+from services.v2_order_advisor import get_annotated_desks
 from workflows.scheduler import STATE, get_last_ledger_run_time, get_last_sniper_run_time
 from workflows.order_actions import get_order_actions
 
@@ -17,8 +17,9 @@ def _desk_summary(desk_rows: list[dict]) -> dict:
 
 def build_dashboard_state() -> dict:
     """Assembles the unified state payload consumed by the Preact frontend."""
-    eg, tac, hld = get_annotated_desks()
-    orders = load_cached_orders()
+    orders = load_cached_orders() or {}
+    eg, tac, hld = get_annotated_desks(orders)
+
     sso = load_sso_tokens() or {}
 
     metrics_eg = _desk_summary(eg)

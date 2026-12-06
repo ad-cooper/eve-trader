@@ -70,7 +70,7 @@ def _install_common_mocks(monkeypatch, oa):
 
     modules = (oa, v2_mod, storage_mod, market_mod, sde_mod, esi_mod, exclusions_mod)
     for mod in modules:
-        monkeypatch.setattr(mod, "get_annotated_desks", lambda: (eg_rows, [], []), raising=False)
+        monkeypatch.setattr(mod, "get_annotated_desks", lambda *args, **kwargs: (eg_rows, [], []), raising=False)
         monkeypatch.setattr(mod, "load_cached_orders", lambda: orders_data, raising=False)
         monkeypatch.setattr(mod, "load_market_prices_cache", lambda: prices_data, raising=False)
         monkeypatch.setattr(mod, "load_active_blacklist", lambda: empty_blacklist, raising=False)

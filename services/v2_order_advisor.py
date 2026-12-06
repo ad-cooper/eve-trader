@@ -412,23 +412,26 @@ def _invalidate_desk_annotation_cache() -> None:
     _DESK_ANNOTATION_CACHE = None
     _DESK_CACHE_TIME = 0.0
 
-def get_annotated_desks():
+def get_annotated_desks(
+    orders: dict | None = None,
+    market_prices: dict | None = None,
+):
     global _DESK_ANNOTATION_CACHE, _DESK_CACHE_TIME
     now = time.time()
     if _DESK_ANNOTATION_CACHE is not None and (now - _DESK_CACHE_TIME) < 5.0:
         return _DESK_ANNOTATION_CACHE
 
     ledgers = load_all_desk_ledgers()
-    my_orders = load_cached_orders() or {}
-    market_prices = load_market_prices_cache() or {}
+    my_orders = orders if orders is not None else (load_cached_orders() or {})
+    prices = market_prices if market_prices is not None else (load_market_prices_cache() or {})
 
     buys = my_orders.get("buys", {})
     sells = my_orders.get("sells", {})
 
-    eg = annotate_desk_items(ledgers.get("evergreen", []), "evergreen", market_prices, buys, sells)
-    tac = annotate_desk_items(ledgers.get("tactical", []), "tactical", market_prices, buys, sells)
-    hld = annotate_desk_items(ledgers.get("hold", []), "hold", market_prices, buys, sells)
-    _inject_orphaned_buys(eg, tac, hld, buys, market_prices)
+    eg = annotate_desk_items(ledgers.get("evergreen", []), "evergreen", prices, buys, sells)
+    tac = annotate_desk_items(ledgers.get("tactical", []), "tactical", prices, buys, sells)
+    hld = annotate_desk_items(ledgers.get("hold", []), "hold", prices, buys, sells)
+    _inject_orphaned_buys(eg, tac, hld, buys, prices)
 
     _DESK_ANNOTATION_CACHE = (eg, tac, hld)
     _DESK_CACHE_TIME = now
@@ -669,16 +672,19 @@ def v2_get_order_actions(desk: str = "all", refresh_live: bool = False, version:
     """
     Collects active SELL undercuts and BUY bid bumps separately from orders to cancel.
     """
-    fetch_character_orders()
-    update_ledger_market_prices()
-    _invalidate_desk_annotation_cache()
+    if refresh_live:
+        orders = fetch_character_orders(force_refresh=True) or {}
+        market_prices = update_ledger_market_prices()
+        _invalidate_desk_annotation_cache()
+    else:
+        orders = load_cached_orders() or {}
+        market_prices = load_market_prices_cache() or {}
 
-    eg, tac, hld = get_annotated_desks()
+    eg, tac, hld = get_annotated_desks(orders, market_prices)
     rows = _select_desk_rows(desk, eg, tac, hld)
 
-    orders = load_cached_orders() or {}
     sells_cache = orders.get("sells") or {}
-    market_prices = load_market_prices_cache() or {}
+
     bl_items, _, _ = load_active_blacklist()
 
     rows_by_tid = {int(r["type_id"]): r for r in rows if r.get("type_id")}
