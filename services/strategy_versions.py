@@ -230,7 +230,7 @@ def v2_select_desk_candidates(
     p20_safe = df["p20_low_m_30d"].fillna(df["price_m_30d"]).replace(0, float("nan"))
     swing_amp_30d = (((df["price_m_30d"] - p20_safe) / p20_safe) * 100.0).fillna(0.0)
     spread_or_swing = (df["avg_spread_30d"] >= cfg.min_spread_pct) | (
-        (desk_type in ("tactical", "hold")) & (swing_amp_30d >= scfg.swing_amp_min_pct)
+        (desk_type == "hold") & (swing_amp_30d >= scfg.swing_amp_min_pct)
     )
     price_7d = (
         df["price_m_7d"].fillna(df["price_m_30d"])
@@ -272,8 +272,8 @@ def v2_select_desk_candidates(
             (df["total_history_days"] >= 30)
             & (df["daily_vol_30d"] >= scfg.tactical_min_daily_vol)
             & (active_days >= 15)
-            & (trend_ratio_7d >= 0.88)
-            & (vwap_ratio_180d <= 1.25)
+            & (trend_ratio_7d >= 0.93)
+            & (vwap_ratio_180d <= 1.05)
             & (df["dump_freq_pct"] >= max(scfg.min_dump_freq_floor_pct, cfg.min_dump_freq_pct - scfg.dump_freq_floor_offset_pct))
             & (s_class.isin(["LP_FACTION", "FARMED_RNG"]) | (df["dump_freq_pct"] >= scfg.non_archetype_min_dump_freq_pct))
         )
@@ -289,7 +289,7 @@ def v2_select_desk_candidates(
         desk_mask &= (
             (df["daily_vol_30d"] >= scfg.hold_min_daily_vol)
             & (active_days >= scfg.hold_min_active_days)
-            & (trend_ratio_7d >= 0.88)
+            & (trend_ratio_7d >= 0.94)
             & (inelastic_hold | deep_mfg_hold)
         )
 
@@ -352,8 +352,10 @@ def v2_compute_candidate_pricing(
     """
     scfg = Desk.get_desk_profile(desk_type).selection
     effective_p_info = dict(p_info or {})
-    if effective_p_info.get("is_thin_lowball") and effective_p_info.get("effective_clearing_ask", 0.0) > 0:
-        effective_p_info["lowest_ask"] = effective_p_info["effective_clearing_ask"]
+    raw_ask = float(effective_p_info.get("lowest_ask") or 0.0)
+    clearing_ask = float(effective_p_info.get("effective_clearing_ask") or 0.0)
+    if effective_p_info.get("is_thin_lowball") and clearing_ask > 0:
+        effective_p_info["lowest_ask"] = min(clearing_ask, round(raw_ask * 1.04, 2)) if raw_ask > 0 else clearing_ask
     vwap_30d_isk = float(row.get("price_m_30d") or 0.0) * 1e6
     if vwap_30d_isk > 0 and effective_p_info.get("lowest_ask", 0.0) > (vwap_30d_isk * scfg.ask_cap_vwap30_mult):
         effective_p_info["lowest_ask"] = round(vwap_30d_isk * scfg.ask_cap_vwap30_mult, 2)
