@@ -42,7 +42,7 @@ def build_dashboard_state() -> dict:
     wallet_balance = fetch_wallet_balance()
     active_escrow = orders.get("total_escrow", 0.0)
 
-    actions_summary = get_order_actions(desk="all", refresh_live=False, version="v1")
+    actions_summary = get_order_actions(desk="all", refresh_live=False)
 
     return {
         "status": {**STATE, "last_ledger_run": get_last_ledger_run_time()},

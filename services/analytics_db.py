@@ -124,11 +124,11 @@ def query_earliest_buy_and_snapshot_dates(
                     snap_dates[int(tid_row)] = snap_dt
     return clean_buys, snap_dates
 
+
 def record_ledger_history_snapshot(
     df_ledger: pd.DataFrame,
     desk_type: str,
     snapshot_time=None,
-    db_path: str | None = None,
 ) -> None:
     """Ensures `ledger_history` schema and appends a snapshot from `df_ledger`."""
     if df_ledger.empty:
@@ -141,10 +141,9 @@ def record_ledger_history_snapshot(
         df_history["supply_class"] = "LEGACY_V1"
     df_history.insert(0, "desk_type", desk_type)
     df_history.insert(0, "snapshot_time", snap_ts)
-    df_history["strategy_version"] = "v2" # This is deprecated for now, but we are keeping the v1/v2 data
+    df_history["strategy_version"] = "v2"  # This is deprecated for now, but we are keeping the v1/v2 data
 
-    con = duckdb.connect(db_path) if db_path else duckdb.connect()
-    try:
+    with open_analytics_connection(read_only=False, attach_sde=False) as con:
         con.execute("""
             CREATE TABLE IF NOT EXISTS ledger_history (
                 snapshot_time TIMESTAMP,
@@ -176,5 +175,3 @@ def record_ledger_history_snapshot(
                 strategy_version, supply_class
             FROM df_history
         """)
-    finally:
-        con.close()

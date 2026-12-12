@@ -212,7 +212,8 @@ def test_daily_pipeline_orchestrates_all_steps(monkeypatch):
 
 
 def test_order_actions_bumps_and_cancels(monkeypatch):
-    import workflows.order_actions as oa
+    import services.v2_order_advisor as oa
+    import services.storage as storage
 
     eg_rows = [
         {
@@ -254,12 +255,11 @@ def test_order_actions_bumps_and_cancels(monkeypatch):
         },
     ]
 
-    monkeypatch.setattr(oa, "get_annotated_desks", lambda: (eg_rows, [], []))
     monkeypatch.setattr(
         oa,
         "load_cached_orders",
         lambda: {
-            "buys": {"1001": {"price": 90_000_000.0, "volume_remain": 2}, "1002": {"price": 99_000_000.0, "volume_remain": 3}},
+            "buys": {"1001": {"price": 90_000_000.0, "volume_remain": 2, "escrow": 180_000_000.0}, "1002": {"price": 99_000_000.0, "volume_remain": 3, "escrow": 297_000_000.0}},
             "sells": {"1003": {"price": 115_000_000.0, "volume_remain": 4}},
         },
     )
@@ -272,10 +272,15 @@ def test_order_actions_bumps_and_cancels(monkeypatch):
             "1003": {"top_buy": 95_000_000.0, "lowest_ask": 112_000_000.0},
         },
     )
-    monkeypatch.setattr(oa, "load_active_blacklist", lambda: (set(), set(), {}))
+    monkeypatch.setattr(oa, "_DESK_ANNOTATION_CACHE", None)
+    monkeypatch.setattr(oa, "load_all_desk_ledgers", lambda: {
+        "evergreen": eg_rows,
+        "tactical": [],
+        "hold": [],
+    })
     monkeypatch.setattr(oa, "get_cost_basis_map", lambda tids, _: {1003: {"unit_cost": 95_000_000.0, "source": "WALLET"}})
 
-    res = oa.get_order_actions(desk="all", refresh_live=False)
+    res = oa.v2_get_order_actions(desk="all", refresh_live=False)
     assert res["bump_count"] == 2
     assert res["cancel_count"] == 1
     assert res["total_escrow_freed"] == 297_000_000.0
@@ -375,43 +380,8 @@ def test_hold_desk_dip_orders_evaluate_against_recovery_target():
     assert isinstance(code, str) and len(code) > 0
     assert isinstance(label, str) and len(label) > 0
 
-def test_hangar_timestop_or_loss_cancels_active_buy_order(monkeypatch):
-    import workflows.order_actions as oa
-
-    eg_rows = [
-        {
-            "type_id": 3001,
-            "name": "'Peace' Large Remote Armor Repairer",
-            "desk_type": "evergreen",
-            "char_status": "BUY_ACTIVE",
-            "action_code": "TOP_BOOK",
-            "action_text": "TOP BID (WINNING)",
-            "my_price": 177_900_000.0,
-            "my_qty": 1,
-            "escrow": 177_900_000.0,
-            "target_buy": 177_900_000.0,
-            "target_sell": 205_000_000.0,
-        },
-    ]
-
-    monkeypatch.setattr(oa, "get_annotated_desks", lambda: (eg_rows, [], []))
-    monkeypatch.setattr(oa, "load_cached_orders", lambda: {"buys": {"3001": {"price": 177_900_000.0, "volume_remain": 1}}, "sells": {}})
-    monkeypatch.setattr(oa, "load_market_prices_cache", lambda: {"3001": {"top_buy": 177_900_000.0, "lowest_ask": 189_900_000.0}})
-    monkeypatch.setattr(oa, "load_active_blacklist", lambda: (set(), set(), {}))
-    monkeypatch.setattr(oa, "load_cached_assets", lambda max_age_seconds=600: [{"type_id": 3001, "quantity": 1}])
-    monkeypatch.setattr(oa, "resolve_type_ids", lambda tids: {3001: "'Peace' Large Remote Armor Repairer"})
-    monkeypatch.setattr(oa, "get_cost_basis_map", lambda tids, _: {3001: {"unit_cost": 221_600_000.0, "source": "WALLET"}})
-    monkeypatch.setattr(oa, "get_hold_desk_params", lambda tids, nm, hm: {3001: {"days_held": 17, "max_days": 3, "is_expired": True}})
-
-    res = oa.get_order_actions(desk="all", refresh_live=False)
-    assert res["buy_bump_count"] == 0
-    assert res["cancel_count"] == 1
-    assert res["cancels"][0]["type_id"] == 3001
-    assert "TIME STOP" in res["cancels"][0]["reason"]
-
-
-def test_partial_stub_and_tactical_target_met_cancel_remaining_buy(monkeypatch):
-    import workflows.order_actions as oa
+def test_partial_stub_low_margin_cancels_remaining_buy(monkeypatch):
+    import services.v2_order_advisor as oa
 
     tac_rows = [
         {
@@ -420,29 +390,56 @@ def test_partial_stub_and_tactical_target_met_cancel_remaining_buy(monkeypatch):
             "desk_type": "tactical",
             "char_status": "BUY_ACTIVE",
             "action_code": "PATIENT",
-            "action_text": "OUTBID (HOLD +12.4%)",
+            "action_text": "OUTBID (HOLD -0.3%)",
             "my_price": 10_150_000.0,
-            "my_qty": 8,
-            "escrow": 81_200_000.0,
+            "my_qty": 1,
+            "escrow": 10_150_000.0,
             "target_buy": 10_150_000.0,
-            "target_sell": 11_800_000.0,
+            "target_sell": 10_200_000.0,
         },
     ]
 
-    monkeypatch.setattr(oa, "get_annotated_desks", lambda: ([], tac_rows, []))
     monkeypatch.setattr(
         oa,
         "load_cached_orders",
-        lambda: {"buys": {"4001": {"price": 10_150_000.0, "volume_remain": 8, "volume_total": 9, "escrow": 81_200_000.0}}, "sells": {}},
+        lambda: {
+            "buys": {
+                "4001": {
+                    "price": 10_150_000.0,
+                    "volume_remain": 1,
+                    "volume_total": 9,
+                    "escrow": 10_150_000.0,
+                }
+            },
+            "sells": {},
+        },
     )
-    monkeypatch.setattr(oa, "load_market_prices_cache", lambda: {"4001": {"top_buy": 10_300_000.0, "lowest_ask": 12_000_000.0}})
-    monkeypatch.setattr(oa, "load_active_blacklist", lambda: (set(), set(), {}))
-    monkeypatch.setattr(oa, "load_cached_assets", lambda max_age_seconds=600: [{"type_id": 4001, "quantity": 1}])
+    monkeypatch.setattr(
+        oa,
+        "load_market_prices_cache",
+        lambda: {"4001": {"top_buy": 10_300_000.0, "lowest_ask": 10_200_000.0}},
+    )
+    monkeypatch.setattr(
+        oa,
+        "load_cached_assets",
+        lambda max_age_seconds=600: [{"type_id": 4001, "quantity": 1}],
+    )
+    monkeypatch.setattr(oa, "_DESK_ANNOTATION_CACHE", None)
+    monkeypatch.setattr(
+        oa,
+        "load_all_desk_ledgers",
+        lambda: {
+            "evergreen": [],
+            "tactical": tac_rows,
+            "hold": [],
+        },
+    )
 
-    res = oa.get_order_actions(desk="all", refresh_live=False)
+    res = oa.v2_get_order_actions(desk="all", refresh_live=False)
     assert res["cancel_count"] == 1
     assert res["cancels"][0]["type_id"] == 4001
     assert "PARTIAL STUB" in res["cancels"][0]["reason"]
+    assert "LOW MARGIN" in res["cancels"][0]["reason"]
 
 
 def test_missing_buys_filters_low_capital_and_low_profit_dust_orders(monkeypatch):

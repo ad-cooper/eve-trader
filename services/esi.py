@@ -221,10 +221,10 @@ def fetch_character_orders(force_refresh: bool = False, max_age_seconds: int = 3
             "escrow": float(o.get("escrow") or (o["price"] * o["volume_remain"])),
         }
         if o.get("is_buy_order"):
-            buys[tid] = info
+            buys[str(tid)] = info
             escrow += o.get("escrow", o["price"] * o["volume_remain"])
         else:
-            sells[tid] = info
+            sells[str(tid)] = info
 
     cache = {"buys": buys, "sells": sells, "count": len(res), "total_escrow": escrow}
     write_json(ORDERS_CACHE_FILE, cache)

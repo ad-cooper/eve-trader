@@ -355,7 +355,7 @@ def v1_get_order_actions(desk: str = "all", refresh_live: bool = False, version:
     }
 
 
-def get_order_actions(desk: str = "all", refresh_live: bool = False, version: str = "v1") -> dict:
+def get_order_actions(desk: str = "all", refresh_live: bool = False, version: str = "v2") -> dict:
     if version == "v1":
         return v1_get_order_actions(desk=desk, refresh_live=refresh_live)
     else:

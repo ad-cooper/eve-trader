@@ -1,8 +1,13 @@
 import importlib.util
-import pandas
+import pandas as pd
 import sqlite3
 from pathlib import Path
 from services.strategy_versions import enrich_universe_fundamentals
+from services.sde import (
+    get_latest_ledger_targets,
+    open_analytics_connection,
+)
+from services.analytics_db import record_ledger_history_snapshot
 
 def test_resolve_dynamic_budget_explicit_auto_and_fallback(monkeypatch):
     script_path = Path(__file__).resolve().parent.parent / "scripts" / "generate_ledgers.py"
@@ -25,8 +30,8 @@ def test_resolve_dynamic_budget_explicit_auto_and_fallback(monkeypatch):
     monkeypatch.setattr(gl_mod, "resolve_character_equity", lambda **kw: (0.0, 0.0, 500e6))
     assert gl_mod.resolve_dynamic_budget("auto") == gl_mod.DEFAULT_FALLBACK_BUDGET
 
-def _sample_universe() -> pandas.DataFrame:
-    return pandas.DataFrame([
+def _sample_universe() -> pd.DataFrame:
+    return pd.DataFrame([
         {
             "type_id": 801,
             "item_name": "Caracal",
@@ -99,7 +104,7 @@ def test_sde_supply_elasticity_classification(tmp_path):
 def test_v2_rejects_ultra_low_volume_high_price_traps():
     from services.strategy_versions import v2_select_desk_candidates
 
-    df = pandas.DataFrame([
+    df = pd.DataFrame([
         {
             "type_id": 99901,
             "item_name": "Neophite",
@@ -133,8 +138,36 @@ def test_v2_rejects_ultra_low_volume_high_price_traps():
             "daily_turnover_m": 3640.0,
         },
     ])
-    mask = pandas.Series(True, index=df.index)
+    mask = pd.Series(True, index=df.index)
     cands, _ = v2_select_desk_candidates(df, "tactical", mask, set())
     picked_ids = set(cands["type_id"].astype(int))
     assert 99901 not in picked_ids
     assert 99902 in picked_ids
+
+def test_ledger_history_snapshot_persists_to_analytics_db():
+    test_tid = 999999002
+    df = pd.DataFrame([
+        {
+            "type_id": test_tid,
+            "name": "Test Snapshot Item",
+            "qty": 2,
+            "dump_freq": 0.0,
+            "spike_ratio": 1.0,
+            "target_buy": 1_000_000.0,
+            "target_sell": 1_250_000.0,
+            "net_margin": 18.5,
+            "capital": 2_000_000.0,
+            "profit": 370_000.0,
+            "supply_class": "TEST",
+        }
+    ])
+
+    try:
+        record_ledger_history_snapshot(df, desk_type="hold")
+        latest = get_latest_ledger_targets([test_tid])
+        assert test_tid in latest
+        assert latest[test_tid]["desk"] == "HOLD"
+        assert latest[test_tid]["target_sell"] == 1_250_000.0
+    finally:
+        with open_analytics_connection(read_only=False, attach_sde=False) as con:
+            con.execute("DELETE FROM ledger_history WHERE type_id = ?", [test_tid])

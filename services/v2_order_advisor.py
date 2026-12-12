@@ -1,4 +1,3 @@
-import os
 import time
 from concurrent.futures import ThreadPoolExecutor
 
@@ -21,15 +20,12 @@ from services.esi import (
     get_14d_average_volume,
     load_cached_assets
 )
-from services.exclusions import load_active_blacklist
 from services.market import (
     get_cost_basis_map,
     get_hold_desk_params,
     update_ledger_market_prices
 )
-from services.sde import (
-    resolve_type_ids
-)
+from services.sde import get_latest_ledger_targets, resolve_type_ids
 from services.storage import (
     load_all_desk_ledgers,
     load_cached_orders,
@@ -39,6 +35,28 @@ from constants import (
     ORDERS_CACHE_FILE
 )
 
+def _resolve_orphan_eff_sell(last_sell: float | None, live_ask: float | None) -> float:
+    """
+    Computes a single consistent exit price for an orphaned buy order.
+    Prefers historical target_sell when available, capped below live_ask if
+    the live lowest ask is currently lower, and otherwise falls back to
+    one tick below live_ask.
+    """
+    has_last = last_sell is not None and float(last_sell) > 0.0
+    has_ask = live_ask is not None and float(live_ask) > 0.0
+
+    ask_undercut = 0.0
+    if has_ask:
+        ask_val = float(live_ask)
+        ask_undercut = max(0.01, ask_val - eve_tick(ask_val))
+
+    if has_last and has_ask:
+        return round(min(float(last_sell), ask_undercut), 2)
+    if has_last:
+        return round(float(last_sell), 2)
+    if has_ask:
+        return round(ask_undercut, 2)
+    return 0.0
 
 def _get_hangar_buy_cancel_reasons(
     buy_tids: list[int],
@@ -47,11 +65,13 @@ def _get_hangar_buy_cancel_reasons(
     buys_cache: dict | None = None,
 ) -> dict[int, str]:
     """
-    Flags active BUY orders for cancellation when we already hold loose hangar stock of that
-    item that is either time-stopped or underwater (net proceeds < unit cost) at live ask.
+    Flags active BUY orders for cancellation only when small/partial orders have
+    sub-floor margin, or when existing hangar stock is underwater and the current
+    buy order is not profitable.
     """
     if not buy_tids:
         return {}
+
     assets = load_cached_assets(max_age_seconds=600) or fetch_character_assets() or []
     hangar_qtys: dict[int, int] = {}
     for a in assets:
@@ -62,28 +82,39 @@ def _get_hangar_buy_cancel_reasons(
     reasons: dict[int, str] = {}
     buys_lookup = buys_cache or {}
 
-    # 1. Order-slot worthiness: cancel residual partial-fill stubs below 85% of desk min_line_cap (e.g. <85M Tactical/EG, <127.5M Hold)
+    # 1. Small / partial orders: only flag if margin is below cancel_floor
     for tid in buy_tids:
         row = rows_by_tid.get(tid) or {}
         b_info = buys_lookup.get(str(tid)) or {}
         desk_type = str(row.get("desk_type") or "evergreen").lower()
         cfg = Desk.get_desk_profile(desk_type)
+
         my_price = float(b_info.get("price") or row.get("my_price") or 0.0)
         vol_rem = int(b_info.get("volume_remain") or row.get("my_qty") or 0)
         vol_tot = int(b_info.get("volume_total") or vol_rem)
-        rem_escrow = float(b_info.get("escrow") or row.get("escrow") or (my_price * vol_rem))
-        is_partial = (vol_tot > vol_rem > 0) or (hangar_qtys.get(tid, 0) > 0 and vol_rem > 0)
+        target_sell = float(row.get("target_sell") or 0.0)
 
-        if is_partial and 0 < rem_escrow < (cfg.min_line_cap * 0.85):
-            reasons[tid] = f"PARTIAL STUB ({rem_escrow / 1e6:.1f}M LEFT - CANCEL)"
-        elif 0 < rem_escrow < (cfg.min_line_cap * 0.50):
-            reasons[tid] = f"SMALL ORDER ({rem_escrow / 1e6:.1f}M - CANCEL)"
+        if my_price <= 0 or vol_rem <= 0 or target_sell <= 0:
+            continue
+
+        cur_margin = calc_projected_margin(my_price, target_sell)
+        if cur_margin >= cfg.cancel_floor:
+            continue
+
+        actual_escrow = float(b_info.get("escrow") or row.get("escrow") or 0.0)
+        remaining_notional = my_price * vol_rem
+        is_partial = (vol_tot > vol_rem > 0) or (hangar_qtys.get(tid, 0) > 0 and vol_rem > 0)
+        display_isk = actual_escrow if actual_escrow > 0 else remaining_notional
+
+        if is_partial and remaining_notional < (cfg.min_line_cap * 0.50):
+            reasons[tid] = f"PARTIAL STUB ({display_isk / 1e6:.1f}M - LOW MARGIN - CANCEL)"
+        elif remaining_notional < (cfg.min_line_cap * 0.25):
+            reasons[tid] = f"SMALL ORDER ({display_isk / 1e6:.1f}M - LOW MARGIN - CANCEL)"
 
     overlapping_tids = [tid for tid, q in hangar_qtys.items() if q > 0 and tid not in reasons]
     if not overlapping_tids:
         return reasons
 
-    name_map = resolve_type_ids(overlapping_tids)
     history_map = {
         tid: {
             "desk": str(rows_by_tid[tid].get("desk_type") or "EVERGREEN").upper(),
@@ -93,32 +124,35 @@ def _get_hangar_buy_cancel_reasons(
         if tid in rows_by_tid
     }
     cost_map = get_cost_basis_map(overlapping_tids, history_map)
-    hold_map = get_hold_desk_params(overlapping_tids, name_map, history_map)
 
     for tid in overlapping_tids:
         row = rows_by_tid.get(tid) or {}
+        b_info = buys_lookup.get(str(tid)) or {}
         desk_type = str(row.get("desk_type") or "evergreen").lower()
         cfg = Desk.get_desk_profile(desk_type)
+
+        my_price = float(b_info.get("price") or row.get("my_price") or 0.0)
+        target_sell = float(row.get("target_sell") or 0.0)
         p_info = market_prices.get(str(tid)) or {}
         live_ask = float(p_info.get("lowest_ask") or 0.0)
-        target_sell = float(row.get("target_sell") or 0.0)
-
-        h_meta = hold_map.get(tid) or {}
-        days_held = int(h_meta.get("days_held") or 0)
-        is_expired = bool(h_meta.get("is_expired")) or (days_held >= cfg.max_hold_days and days_held > 0)
 
         unit_cost = float((cost_map.get(tid) or {}).get("unit_cost") or 0.0)
         eff_cost = calc_unit_cost(unit_cost) if unit_cost > 0 else 0.0
         net_exit = calc_net_proceeds(live_ask) if live_ask > 0 else 0.0
-        is_underwater = bool(eff_cost > 0 and live_ask > 0 and net_exit < eff_cost)
 
-        if desk_type in ("tactical", "hold") and live_ask > 0 and target_sell > 0 and live_ask >= target_sell:
-            reasons[tid] = "TARGET MET ON FILL (CANCEL REMAINDER)"
-        elif is_expired and (live_ask <= 0 or target_sell <= 0 or live_ask < target_sell):
-            reasons[tid] = f"HANGAR TIME STOP ({days_held}d - CANCEL)"
-        elif is_underwater:
+        hangar_underwater = bool(eff_cost > 0 and live_ask > 0 and net_exit < eff_cost)
+        if not hangar_underwater:
+            continue
+
+        # Only cancel the active buy order if the current buy itself is not profitable
+        exit_ref = target_sell if target_sell > 0 else live_ask
+        buy_margin = calc_projected_margin(my_price, exit_ref) if (my_price > 0 and exit_ref > 0) else 0.0
+        live_buy_margin = calc_projected_margin(my_price, live_ask) if (my_price > 0 and live_ask > 0) else buy_margin
+
+        if buy_margin < cfg.cancel_floor or live_buy_margin < 0.0:
             loss_pct = ((net_exit - eff_cost) / eff_cost) * 100.0
             reasons[tid] = f"HANGAR AT LOSS ({loss_pct:.1f}% - CANCEL)"
+
     return reasons
 
 def resolve_target_prices(item: dict, desk_type: str, live_ask: float, live_top_buy: float, sells: dict) -> tuple:
@@ -316,7 +350,7 @@ def annotate_desk_items(items: list, desk_type: str, market_prices: dict, buys: 
     return items
 
 def _inject_orphaned_buys(eg: list, tac: list, hld: list, buys: dict, market_prices: dict):
-    """Surfaces active buy orders whose items rotated out of all CSV ledgers so they can be cancelled."""
+    """Surfaces active buy orders whose items rotated out of all CSV ledgers."""
     known_tids = {str(r.get("type_id", "")) for r in (eg + tac + hld)}
     orphan_tids = [int(tid) for tid in buys.keys() if str(tid) not in known_tids and str(tid).isdigit()]
     if not orphan_tids:
@@ -326,7 +360,6 @@ def _inject_orphaned_buys(eg: list, tac: list, hld: list, buys: dict, market_pri
     if "_ORPHAN_NAME_CACHE" not in globals():
         _ORPHAN_NAME_CACHE = {}
 
-    from services.sde import get_latest_ledger_targets, resolve_type_ids
     desk_lookup = {}
     for tid_h, meta in get_latest_ledger_targets(orphan_tids).items():
         desk_lookup[tid_h] = (meta["desk"].lower(), meta["target_sell"])
@@ -345,11 +378,11 @@ def _inject_orphaned_buys(eg: list, tac: list, hld: list, buys: dict, market_pri
         _ORPHAN_NAME_CACHE.update(fetch_universe_names(missing))
 
     name_map = _ORPHAN_NAME_CACHE
-
     buckets = {"evergreen": eg, "tactical": tac, "hold": hld}
+
     for tid_int in orphan_tids:
         tid_str = str(tid_int)
-        b = buys[tid_str]
+        b = buys.get(tid_str)
         desk_key, last_sell = desk_lookup.get(tid_int, ("evergreen", 0.0))
         target_list = buckets.get(desk_key, eg)
         p_info = market_prices.get(tid_str) or {}
@@ -357,37 +390,59 @@ def _inject_orphaned_buys(eg: list, tac: list, hld: list, buys: dict, market_pri
         my_p = float(b.get("price", 0.0))
         qty = int(b.get("volume_remain", 1))
         escrow = float(b.get("escrow", my_p * qty))
-        if live_ask and live_ask > 0:
-            spot_s = float(live_ask) * (0.985 if desk_key == "evergreen" else 1.0)
-            eff_sell = ((0.55 * spot_s) + (0.45 * last_sell)) if (last_sell > 0 and spot_s < last_sell) else spot_s
-        else:
-            eff_sell = last_sell
-        fin = calc_line_financials(my_p, eff_sell, qty) if eff_sell > 0 else {
-            "cost_unit": round(calc_unit_cost(my_p), 2),
-            "net_proceeds_unit": 0.0,
-            "profit_unit": 0.0,
-            "capital": round(escrow, 2),
-            "profit": 0.0,
-            "net_margin": 0.0
-        }
-        prox_pct = round((float(live_ask) / last_sell) * 100.0, 1) if (live_ask and last_sell > 0) else None
-        diff_pct = round(((float(live_ask) - last_sell) / last_sell) * 100.0, 1) if (live_ask and last_sell > 0) else 0.0
-        bl_items, _, _ = load_active_blacklist()
+
         item_name = name_map.get(tid_int, f"Type {tid_int}")
-        cancel_floor = Desk.get_desk_profile(desk_key).cancel_floor
-        is_seasonal = any(k in item_name.lower() for k in ("tetrimon", "chemal tech", "keypass", "cipher", "shortcut", "gauntlet"))
+        is_seasonal = any(
+            k in item_name.lower()
+            for k in ("tetrimon", "chemal tech", "keypass", "cipher", "shortcut", "gauntlet")
+        )
         if is_seasonal:
             continue
-        should_cancel = (item_name in bl_items) or eff_sell <= 0 or fin["net_margin"] < cancel_floor
+
+        eff_sell = _resolve_orphan_eff_sell(last_sell, live_ask)
+
+        fin = (
+            calc_line_financials(my_p, eff_sell, qty)
+            if eff_sell > 0
+            else {
+                "cost_unit": round(calc_unit_cost(my_p), 2),
+                "net_proceeds_unit": 0.0,
+                "profit_unit": 0.0,
+                "capital": round(escrow, 2),
+                "profit": 0.0,
+                "net_margin": 0.0,
+            }
+        )
+
+        net_margin = float(fin.get("net_margin") or 0.0)
+        cancel_floor = Desk.get_desk_profile(desk_key).cancel_floor
+        has_valid_exit = eff_sell > 0.0
+        meets_margin_floor = net_margin >= cancel_floor
+
+        # Keep rotated-out orders in HOLD mode whenever they have a valid exit price,
+        # aren't blacklisted, and meet or exceed the desk's cancel_floor.
+        should_cancel = (not has_valid_exit) or (not meets_margin_floor)
+
+        prox_pct = (
+            round((float(live_ask) / eff_sell) * 100.0, 1)
+            if (live_ask is not None and float(live_ask) > 0.0 and eff_sell > 0.0)
+            else None
+        )
+        diff_pct = (
+            round(((float(live_ask) - eff_sell) / eff_sell) * 100.0, 1)
+            if (live_ask is not None and float(live_ask) > 0.0 and eff_sell > 0.0)
+            else 0.0
+        )
 
         row = {
             "type_id": tid_int,
             "name": item_name,
+            "desk_type": desk_key,
             "qty": qty,
             "dump_freq": 0.0,
             "target_buy": round(my_p, 2),
-            "target_sell": round(eff_sell, 2),
-            "live_ask": p_info.get("lowest_ask"),
+            "target_sell": eff_sell,
+            "live_ask": live_ask,
             "ask_polled": tid_str in market_prices,
             "proximity_pct": prox_pct,
             "diff_pct": diff_pct,
@@ -397,11 +452,14 @@ def _inject_orphaned_buys(eg: list, tac: list, hld: list, buys: dict, market_pri
             "escrow": round(escrow, 2),
             "price_synced": True,
             "action_code": "CANCEL_DROPPED" if should_cancel else "PATIENT",
-            "action_text": "DROPPED & LOW MARGIN (CANCEL)" if should_cancel else f"ROTATED OUT (HOLD +{fin['net_margin']:.1f}%)"
+            "action_text": (
+                "DROPPED & LOW MARGIN (CANCEL)"
+                if should_cancel
+                else f"ROTATED OUT (HOLD +{net_margin:.1f}%)"
+            ),
         }
         row.update(fin)
         target_list.insert(0, row)
-
 
 _DESK_ANNOTATION_CACHE = None
 _DESK_CACHE_TIME = 0.0
@@ -450,35 +508,28 @@ def v2_evaluate_order_action(
     supply_class: str = "MANUFACTURED",
 ) -> tuple[str, str]:
     """
-    Evaluates whether an active order is winning, viable to bump, or needs cancellation,
-    enforcing live_ask underwater protection even when ask supply is thin.
+    Evaluates whether an active buy order is winning, viable to bump, or needs cancellation.
+    Orders with margin above cancel_floor stay in PATIENT mode if not viable to bump.
     """
     cfg = Desk.get_desk_profile(desk_type)
     min_margin = cfg.live_min_margin
     cancel_floor = cfg.cancel_floor
 
-    is_thin_inelastic = (
-        ask_days_of_supply is not None
-        and ask_days_of_supply < 0.40
-        and supply_class in ("LP_FACTION", "FARMED_RNG")
-    )
+    if my_price <= 0:
+        return "PATIENT", "AWAITING QUOTE"
+
     if live_ask and float(live_ask) > 0:
         live_margin = calc_projected_margin(my_price, float(live_ask))
         if live_margin < 0.0:
             return "CANCEL_OVERPRICED", f"UNDERWATER VS LIVE ASK ({live_margin:.1f}% - CANCEL)"
-        if not is_thin_inelastic or live_margin < cancel_floor:
-            effective_sell = min(t_sell, float(live_ask))
-        else:
-            effective_sell = t_sell
-    else:
-        effective_sell = t_sell
 
-    max_buy = calc_max_profitable_buy(effective_sell, min_margin)
-    max_hold_buy = calc_max_profitable_buy(effective_sell, cancel_floor)
-    cur_margin = calc_projected_margin(my_price, effective_sell)
+    exit_ref = float(t_sell) if (t_sell and float(t_sell) > 0) else float(live_ask or 0.0)
+    if exit_ref <= 0:
+        return "PATIENT", "NO EXIT TARGET"
 
-    if max_hold_buy > 0 and my_price > (max_hold_buy * 1.005):
-        return "CANCEL_OVERPRICED", f"OVERBID ({cur_margin:.1f}% LIVE MARGIN - CANCEL)"
+    cur_margin = calc_projected_margin(my_price, exit_ref)
+    if cur_margin < cancel_floor:
+        return "CANCEL_OVERPRICED", f"BELOW FLOOR ({cur_margin:.1f}% MARGIN - CANCEL)"
 
     if desk_type == "hold" and proximity_pct is not None and proximity_pct > 92.0 and cur_margin < min_margin:
         return "CANCEL_RECOVERED", f"DIP RECOVERED ({cur_margin:.1f}% MARGIN - CANCEL)"
@@ -486,41 +537,37 @@ def v2_evaluate_order_action(
     if not top_buy or top_buy <= 0:
         return "PATIENT", "AWAITING QUOTE"
 
-    if my_price >= (top_buy - 0.01):
+    tick = eve_tick(float(top_buy))
+    if my_price >= (top_buy - tick):
         return "TOP_BOOK", "TOP BID (WINNING)"
 
-    next_bid = top_buy + 0.01
-    proj_margin = calc_projected_margin(next_bid, effective_sell)
-    outbid_pct = ((top_buy - my_price) / my_price * 100.0) if my_price > 0 else 100.0
+    next_bid = top_buy + tick
+    max_buy = calc_max_profitable_buy(exit_ref, min_margin)
+    proj_margin = calc_projected_margin(next_bid, exit_ref)
+    outbid_pct = ((top_buy - my_price) / my_price * 100.0)
 
     if desk_type == "hold":
         in_active_dip = proximity_pct is not None and proximity_pct <= 82.0
-        if in_active_dip and outbid_pct >= 1.5 and top_buy <= max_buy and proj_margin >= min_margin:
+        if in_active_dip and outbid_pct >= 1.5 and next_bid <= max_buy and proj_margin >= min_margin:
             return "BUMP_VIABLE", f"BUMP DIP (+{proj_margin:.1f}%)"
-        return "PATIENT", "HOLD FIRM (WAIT DUMP)"
+        return "PATIENT", f"HOLD FIRM (+{cur_margin:.1f}%)"
 
     min_outbid_pct = 1.0 if desk_type == "tactical" else 0.5
-    if outbid_pct >= min_outbid_pct and top_buy <= max_buy and proj_margin >= min_margin:
+    if outbid_pct >= min_outbid_pct and next_bid <= max_buy and proj_margin >= min_margin:
         return "BUMP_VIABLE", f"BUMP VIABLE (+{proj_margin:.1f}%)"
-    if desk_type in ("evergreen", "tactical"):
-        my_margin = calc_projected_margin(my_price, effective_sell)
-        if my_margin < cancel_floor:
-            return "CANCEL_OVERPRICED", f"COMPRESSED ({my_margin:.1f}% MARGIN - CANCEL)"
-        return "PATIENT", f"OUTBID (HOLD +{my_margin:.1f}%)"
 
-    return "CANCEL_CEILING", "CEILING REACHED (CANCEL)"
+    return "PATIENT", f"OUTBID (HOLD +{cur_margin:.1f}%)"
 
 def _evaluate_sell_order_action(
     item: dict,
     desk_type: str,
     sell_order: dict,
     live_ask: float | None,
-    bl_items: set[str],
     real_unit_cost: float = 0.0,
 ) -> tuple[str, dict | None]:
     """
     Evaluates an active sell order on a ledger item to determine if it should be
-    undercut (bumped down), cancelled (blacklisted), or held firm against real cost basis.
+    undercut (bumped down) or held firm against real cost basis.
     """
     my_price = float(sell_order.get("price") or 0.0)
     qty = int(sell_order.get("volume_remain") or item.get("my_qty") or item.get("qty") or 1)
@@ -533,22 +580,6 @@ def _evaluate_sell_order_action(
     ref_cost = real_unit_cost if real_unit_cost > 0 else float(item.get("target_buy") or 0.0)
     target_sell = float(item.get("target_sell") or 0.0)
     cfg = Desk.get_desk_profile(desk_type)
-
-    if name in bl_items:
-        return "CANCEL", {
-            "side": "SELL",
-            "type_id": tid,
-            "name": name,
-            "desk": desk_upper,
-            "qty": qty,
-            "current_price": round(my_price, 2),
-            "market_price": round(float(live_ask), 2) if live_ask else None,
-            "margin_pct": round(calc_projected_margin(ref_cost, my_price), 1) if ref_cost > 0 else 0.0,
-            "escrow_freed": 0.0,
-            "order_value": round(my_price * qty, 2),
-            "action_code": "CANCEL_BLACKLIST",
-            "reason": "BLACKLISTED ITEM (CANCEL)",
-        }
 
     if not live_ask or live_ask <= 0.01:
         return "NONE", None
@@ -668,7 +699,7 @@ def _select_desk_rows(desk: str, eg: list, tac: list, hld: list) -> list:
     return desk_map.get((desk or "all").lower(), eg + tac + hld)
 
 
-def v2_get_order_actions(desk: str = "all", refresh_live: bool = False, version: str = "v1") -> dict:
+def v2_get_order_actions(desk: str = "all", refresh_live: bool = False) -> dict:
     """
     Collects active SELL undercuts and BUY bid bumps separately from orders to cancel.
     """
@@ -684,8 +715,6 @@ def v2_get_order_actions(desk: str = "all", refresh_live: bool = False, version:
     rows = _select_desk_rows(desk, eg, tac, hld)
 
     sells_cache = orders.get("sells") or {}
-
-    bl_items, _, _ = load_active_blacklist()
 
     rows_by_tid = {int(r["type_id"]): r for r in rows if r.get("type_id")}
     active_buy_tids = [
@@ -758,7 +787,7 @@ def v2_get_order_actions(desk: str = "all", refresh_live: bool = False, version:
         elif status == "SELL_ACTIVE" and tid_str in sells_cache:
             real_cost = float((cost_basis_map.get(tid) or {}).get("unit_cost") or 0.0)
             kind, payload = _evaluate_sell_order_action(
-                r, desk_type, sells_cache[tid_str], live_ask, bl_items, real_unit_cost=real_cost
+                r, desk_type, sells_cache[tid_str], live_ask, real_unit_cost=real_cost
             )
             if kind == "BUMP" and payload:
                 sell_bumps.append(payload)
