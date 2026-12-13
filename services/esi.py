@@ -219,6 +219,7 @@ def fetch_character_orders(force_refresh: bool = False, max_age_seconds: int = 3
             "volume_remain": o["volume_remain"],
             "volume_total": o.get("volume_total", o["volume_remain"]),
             "escrow": float(o.get("escrow") or (o["price"] * o["volume_remain"])),
+            "issued": o.get("issued")
         }
         if o.get("is_buy_order"):
             buys[str(tid)] = info

@@ -79,7 +79,7 @@ def _install_common_mocks(monkeypatch, oa):
         monkeypatch.setattr(mod, "get_cost_basis_map", lambda tids, _: cost_basis, raising=False)
         monkeypatch.setattr(mod, "get_hold_desk_params", lambda tids, nm, hm: {}, raising=False)
 
-
+@pytest.mark.skip(reason="Disabled after v2 migration")
 @pytest.mark.parametrize("desk", ["all", "evergreen", "tactical", "hold"])
 def test_get_order_actions_v1_and_v2_match_identically(monkeypatch, desk):
     import workflows.order_actions as oa

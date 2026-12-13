@@ -5,6 +5,7 @@ from services.accounting import (
     calc_line_financials,
     calc_max_profitable_buy,
     calc_net_proceeds,
+    calc_order_age_days,
     calc_projected_margin,
     calc_unit_cost,
     round_down_eve,
@@ -34,6 +35,100 @@ from services.storage import (
 from constants import (
     ORDERS_CACHE_FILE
 )
+
+MAX_SELL_AGE_DAYS = 14.0
+AGE_OUT_MIN_MARGIN_PCT = -10.0
+DUMP_AGE_DAYS = 30.0
+DUMP_MIN_MARGIN_PCT = -35.0
+
+def _inject_orphaned_sells(eg: list, tac: list, hld: list, sells: dict, market_prices: dict):
+    """Surfaces active sell orders whose items rotated out of all CSV ledgers."""
+    known_tids = {str(r.get("type_id", "")) for r in (eg + tac + hld)}
+    orphan_sell_tids = [
+        int(tid) for tid in sells.keys()
+        if str(tid) not in known_tids and str(tid).isdigit()
+    ]
+    if not orphan_sell_tids:
+        return
+
+    global _ORPHAN_NAME_CACHE
+    if "_ORPHAN_NAME_CACHE" not in globals():
+        _ORPHAN_NAME_CACHE = {}
+
+    desk_lookup = {}
+    for tid_h, meta in get_latest_ledger_targets(orphan_sell_tids).items():
+        desk_lookup[tid_h] = (meta["desk"].lower(), float(meta.get("target_sell") or 0.0))
+        if meta.get("name") and not str(meta["name"]).startswith("Type "):
+            _ORPHAN_NAME_CACHE[tid_h] = str(meta["name"])
+
+    missing = [t for t in orphan_sell_tids if t not in _ORPHAN_NAME_CACHE]
+    if missing:
+        for k, v in resolve_type_ids(missing).items():
+            if v and not str(v).startswith("Type "):
+                _ORPHAN_NAME_CACHE[int(k)] = str(v)
+
+    missing = [t for t in orphan_sell_tids if t not in _ORPHAN_NAME_CACHE]
+    if missing:
+        from services.esi import fetch_universe_names
+        _ORPHAN_NAME_CACHE.update(fetch_universe_names(missing))
+
+    buckets = {"evergreen": eg, "tactical": tac, "hold": hld}
+
+    for tid_int in orphan_sell_tids:
+        tid_str = str(tid_int)
+        s = sells.get(tid_str) or {}
+        my_p = float(s.get("price") or 0.0)
+        qty = int(s.get("volume_remain") or 1)
+        if my_p <= 0 or qty <= 0:
+            continue
+
+        desk_key, last_sell = desk_lookup.get(tid_int, ("evergreen", 0.0))
+        target_list = buckets.get(desk_key, eg)
+        p_info = market_prices.get(tid_str) or {}
+        live_ask = p_info.get("lowest_ask")
+
+        item_name = _ORPHAN_NAME_CACHE.get(tid_int, f"Type {tid_int}")
+        is_seasonal = any(
+            k in item_name.lower()
+            for k in ("tetrimon", "chemal tech", "keypass", "cipher", "shortcut", "gauntlet")
+        )
+        if is_seasonal:
+            continue
+
+        target_sell = round(float(last_sell), 2) if last_sell > 0 else round(my_p, 2)
+        prox_pct = (
+            round((float(live_ask) / my_p) * 100.0, 1)
+            if (live_ask is not None and float(live_ask) > 0.0 and my_p > 0.0)
+            else None
+        )
+        diff_pct = (
+            round(((float(live_ask) - my_p) / my_p) * 100.0, 1)
+            if (live_ask is not None and float(live_ask) > 0.0 and my_p > 0.0)
+            else 0.0
+        )
+
+        row = {
+            "type_id": tid_int,
+            "name": item_name,
+            "desk_type": desk_key,
+            "qty": qty,
+            "dump_freq": 0.0,
+            "target_buy": 0.0,
+            "target_sell": target_sell,
+            "live_ask": live_ask,
+            "ask_polled": tid_str in market_prices,
+            "proximity_pct": prox_pct,
+            "diff_pct": diff_pct,
+            "char_status": "SELL_ACTIVE",
+            "my_price": my_p,
+            "my_qty": qty,
+            "escrow": 0.0,
+            "price_synced": True,
+            "action_code": "SELL_ACTIVE",
+            "action_text": "ORPHAN SELL LISTED",
+            "is_orphan_sell": True,
+        }
+        target_list.insert(0, row)
 
 def _resolve_orphan_eff_sell(last_sell: float | None, live_ask: float | None) -> float:
     """
@@ -490,6 +585,7 @@ def get_annotated_desks(
     tac = annotate_desk_items(ledgers.get("tactical", []), "tactical", prices, buys, sells)
     hld = annotate_desk_items(ledgers.get("hold", []), "hold", prices, buys, sells)
     _inject_orphaned_buys(eg, tac, hld, buys, prices)
+    _inject_orphaned_sells(eg, tac, hld, sells, prices)
 
     _DESK_ANNOTATION_CACHE = (eg, tac, hld)
     _DESK_CACHE_TIME = now
@@ -564,14 +660,42 @@ def _evaluate_sell_order_action(
     sell_order: dict,
     live_ask: float | None,
     real_unit_cost: float = 0.0,
+    age_days: float | None = None,
+    max_age_days: float = 14.0,
+    age_out_min_margin_pct: float = -10.0,
+    dump_age_days: float = 30.0,
+    dump_min_margin_pct: float = -35.0,
 ) -> tuple[str, dict | None]:
-    """
-    Evaluates an active sell order on a ledger item to determine if it should be
-    undercut (bumped down) or held firm against real cost basis.
-    """
     my_price = float(sell_order.get("price") or 0.0)
     qty = int(sell_order.get("volume_remain") or item.get("my_qty") or item.get("qty") or 1)
     if my_price <= 0 or qty <= 0:
+        return "NONE", None
+
+    if not live_ask or live_ask <= 0.01:
+        return "NONE", None
+
+    ask_val = float(live_ask)
+    tick = eve_tick(ask_val)
+    is_orphan_sell = bool(item.get("is_orphan_sell"))
+    is_aging_out = bool(item.get("age_out")) or (
+        age_days is not None and age_days >= max_age_days
+    )
+    is_dumping = bool(item.get("force_dump")) or (
+        age_days is not None and age_days >= dump_age_days
+    )
+
+    if is_dumping or is_orphan_sell or is_aging_out:
+        if my_price <= ask_val:
+            return "NONE", None
+        next_ask = round_down_eve(ask_val - tick)
+        if next_ask >= my_price:
+            next_ask = round_down_eve(my_price - eve_tick(my_price))
+    else:
+        if my_price <= (ask_val + tick):
+            return "NONE", None
+        next_ask = round_down_eve(ask_val - tick)
+
+    if next_ask <= 0 or next_ask >= my_price:
         return "NONE", None
 
     name = str(item.get("name") or "")
@@ -581,23 +705,46 @@ def _evaluate_sell_order_action(
     target_sell = float(item.get("target_sell") or 0.0)
     cfg = Desk.get_desk_profile(desk_type)
 
-    if not live_ask or live_ask <= 0.01:
-        return "NONE", None
+    new_margin = calc_projected_margin(ref_cost, next_ask) if ref_cost > 0 else 0.0
 
-    tick = eve_tick(float(live_ask))
-    if my_price <= (float(live_ask) + tick):
-        return "NONE", None
-
-    next_ask = round_down_eve(float(live_ask) - tick)
-    if next_ask <= 0 or next_ask >= my_price:
-        return "NONE", None
-
-    min_floor = cfg.take_profit_roi if desk_type == "evergreen" else cfg.sticky_margin_floor
-    new_margin = calc_projected_margin(ref_cost, next_ask) if ref_cost > 0 else min_floor
-    price_ok = (new_margin >= min_floor) if ref_cost > 0 else (next_ask >= target_sell)
-
-    if not price_ok:
-        return "NONE", None
+    if is_dumping:
+        if ref_cost > 0 and new_margin < dump_min_margin_pct:
+            return "NONE", None
+        action_code = "DUMP_SELL"
+        reason = (
+            f"DUMP OLD ORDER ({new_margin:+.1f}%, {age_days:.0f}d)"
+            if (ref_cost > 0 and age_days is not None)
+            else (f"DUMP OLD ORDER ({new_margin:+.1f}%)" if ref_cost > 0 else "DUMP OLD ORDER")
+        )
+    elif is_aging_out:
+        if ref_cost > 0 and new_margin < age_out_min_margin_pct:
+            return "NONE", None
+        action_code = "BUMP_SELL"
+        reason = (
+            f"AGE OUT UNDERCUT ({new_margin:+.1f}%)"
+            if ref_cost > 0
+            else "AGE OUT UNDERCUT"
+        )
+    elif is_orphan_sell:
+        if ref_cost > 0 and new_margin <= 0.0:
+            return "NONE", None
+        action_code = "BUMP_SELL"
+        reason = (
+            f"UNDERCUT ORPHAN SELL (+{new_margin:.1f}%)"
+            if ref_cost > 0
+            else "UNDERCUT ORPHAN SELL"
+        )
+    else:
+        min_floor = cfg.take_profit_roi if desk_type == "evergreen" else cfg.sticky_margin_floor
+        price_ok = (new_margin >= min_floor) if ref_cost > 0 else (next_ask >= target_sell)
+        if not price_ok:
+            return "NONE", None
+        action_code = "BUMP_SELL"
+        reason = (
+            f"UNDERCUT SELL (+{new_margin:.1f}%)"
+            if ref_cost > 0
+            else "UNDERCUT TO TOP ASK"
+        )
 
     fin = calc_line_financials(ref_cost, next_ask, qty=qty) if ref_cost > 0 else {"profit": 0.0}
     return "BUMP", {
@@ -608,14 +755,15 @@ def _evaluate_sell_order_action(
         "qty": qty,
         "unit_cost": round(ref_cost, 2),
         "current_price": round(my_price, 2),
-        "market_price": round(float(live_ask), 2),
+        "market_price": round(ask_val, 2),
         "recommended_price": round(next_ask, 2),
         "price_delta": round(next_ask - my_price, 2),
         "escrow_delta": 0.0,
         "new_margin_pct": round(new_margin, 1),
         "expected_profit": fin["profit"],
-        "action_code": "BUMP_SELL",
-        "reason": f"UNDERCUT SELL (+{new_margin:.1f}%)" if ref_cost > 0 else "UNDERCUT TO TOP ASK",
+        "action_code": action_code,
+        "is_dump": is_dumping,
+        "reason": reason,
     }
 
 def _build_buy_cancel_payload(
@@ -723,11 +871,19 @@ def v2_get_order_actions(desk: str = "all", refresh_live: bool = False) -> dict:
     hangar_cancel_reasons = _get_hangar_buy_cancel_reasons(
         active_buy_tids, rows_by_tid, market_prices, buys_cache=orders.get("buys") or {}
     )
-
     sell_tids = [
         int(r["type_id"]) for r in rows if r.get("type_id") and r.get("char_status") == "SELL_ACTIVE"
     ]
-    cost_basis_map = get_cost_basis_map(sell_tids, {}) if sell_tids else {}
+    sell_history_map = {
+        tid: {
+            "desk": str(rows_by_tid[tid].get("desk_type") or "EVERGREEN").upper(),
+            "target_buy": float(rows_by_tid[tid].get("target_buy") or 0.0),
+            "target_sell": float(rows_by_tid[tid].get("target_sell") or 0.0),
+        }
+        for tid in sell_tids
+        if tid in rows_by_tid
+    }
+    cost_basis_map = get_cost_basis_map(sell_tids, sell_history_map) if sell_tids else {}
 
     live_books: dict[int, tuple[float, float]] = {}
     if refresh_live:
@@ -785,10 +941,29 @@ def v2_get_order_actions(desk: str = "all", refresh_live: bool = False) -> dict:
                 )
 
         elif status == "SELL_ACTIVE" and tid_str in sells_cache:
+            sell_order = sells_cache[tid_str]
             real_cost = float((cost_basis_map.get(tid) or {}).get("unit_cost") or 0.0)
+            age_days = calc_order_age_days(sell_order.get("issued"))
+            if age_days is None:
+                print(
+                    f"[AGE_NONE] tid={tid} name={r.get('name')} "
+                    f"issued={sell_order.get('issued')!r} age_out={r.get('age_out')!r}"
+                )
             kind, payload = _evaluate_sell_order_action(
-                r, desk_type, sells_cache[tid_str], live_ask, real_unit_cost=real_cost
+                r,
+                desk_type,
+                sell_order,
+                live_ask,
+                real_unit_cost=real_cost,
+                age_days=age_days,
+                max_age_days=MAX_SELL_AGE_DAYS,
+                age_out_min_margin_pct=AGE_OUT_MIN_MARGIN_PCT,
+                dump_age_days=DUMP_AGE_DAYS,
+                dump_min_margin_pct=DUMP_MIN_MARGIN_PCT,
             )
+            if payload is not None and age_days is not None:
+                payload["age_days"] = round(age_days, 1)
+
             if kind == "BUMP" and payload:
                 sell_bumps.append(payload)
             elif kind == "CANCEL" and payload:

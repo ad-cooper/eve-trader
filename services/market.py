@@ -1,8 +1,6 @@
-import os
 import requests
-import time
 from datetime import datetime, timezone
-from collections import defaultdict
+from collections import defaultdict, deque
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 from services.desk import Desk
@@ -17,7 +15,6 @@ from services.storage import (
 from services.accounting import calc_line_financials
 from services.esi import (
     create_esi_session as create_session,
-    fetch_character_orders,
     fetch_station_book_top,
     fetch_wallet_transactions,
 )
@@ -182,45 +179,97 @@ def _query_historical_buys_db(type_ids: list[int], name_map: dict[int, str] | No
             out[tid] = by_name[iname]
     return out
 
+def _query_remaining_fifo_buys(target_tids: list[int]) -> dict[int, float]:
+    """
+    Replays wallet buy/sell transactions chronologically per type_id using FIFO
+    and returns the remaining raw average unit buy price for requested type_ids
+    that still have unconsumed buy inventory.
+    """
+    target_set = {int(t) for t in target_tids}
+    if not target_set:
+        return {}
+
+    transactions = fetch_wallet_transactions() or []
+    if not transactions:
+        return {}
+
+    queues: dict[int, deque] = defaultdict(deque)
+    sorted_txs = sorted(transactions, key=lambda x: str(x.get("date") or ""))
+
+    for tx in sorted_txs:
+        try:
+            tid = int(tx["type_id"])
+            qty = float(tx["quantity"])
+            price = float(tx["unit_price"])
+        except (KeyError, TypeError, ValueError):
+            continue
+
+        if tid not in target_set or qty <= 0 or price <= 0:
+            continue
+
+        is_buy = bool(tx.get("is_buy"))
+        if is_buy:
+            queues[tid].append([qty, price])
+        else:
+            rem = qty
+            while rem > 0 and queues[tid]:
+                lot = queues[tid][0]
+                matched = min(rem, lot[0])
+                lot[0] -= matched
+                rem -= matched
+                if lot[0] <= 1e-9:
+                    queues[tid].popleft()
+
+    fifo_costs: dict[int, float] = {}
+    for tid in target_set:
+        q = queues.get(tid)
+        if not q:
+            continue
+        tot_qty = sum(lot[0] for lot in q)
+        if tot_qty > 0:
+            tot_cost = sum(lot[0] * lot[1] for lot in q)
+            fifo_costs[tid] = tot_cost / tot_qty
+
+    return fifo_costs
 
 def get_cost_basis_map(type_ids: list, history_map: dict) -> dict:
     if not type_ids:
         return {}
-    cost_map = {}
 
-    # 1. Live ESI wallet buy transactions
-    wallet_buys = _query_wallet_buys(type_ids)
-    for tid in type_ids:
-        fills = wallet_buys.get(tid, [])
-        total_q = sum(f["qty"] for f in fills)
-        if total_q > 0:
-            avg_p = sum(f["qty"] * f["price"] for f in fills) / total_q
-            cost_map[tid] = {"unit_cost": avg_p, "source": "WALLET"}
+    tids = [int(t) for t in type_ids]
+    cost_map: dict[int, dict] = {}
+
+    # 1. Remaining FIFO buy-lot average from live ESI wallet transactions (raw unit price)
+    fifo_buys = _query_remaining_fifo_buys(tids)
+    for tid in tids:
+        fifo_price = fifo_buys.get(tid)
+        if fifo_price is not None and fifo_price > 0:
+            cost_map[tid] = {"unit_cost": float(fifo_price), "source": "FIFO_WALLET"}
 
     # 2. jEveAssets lifetime wallet buys in DuckDB
-    unmatched_for_jeve = [tid for tid in type_ids if tid not in cost_map]
+    unmatched_for_jeve = [tid for tid in tids if tid not in cost_map]
     if unmatched_for_jeve:
         for tid, info in _query_historical_buys_db(unmatched_for_jeve).items():
-            if info["avg_price"] > 0:
-                cost_map[tid] = {"unit_cost": info["avg_price"], "source": "JEVEASSETS"}
+            if info.get("avg_price", 0.0) > 0:
+                cost_map[int(tid)] = {"unit_cost": float(info["avg_price"]), "source": "JEVEASSETS"}
 
     # 3. Historical ledger snapshots (target_buy)
-    for tid in type_ids:
+    for tid in tids:
         if tid not in cost_map and tid in history_map:
             tb = history_map[tid].get("target_buy")
-            if tb and tb > 0:
+            if tb and float(tb) > 0:
                 cost_map[tid] = {"unit_cost": float(tb), "source": "LEDGER"}
 
     # 4. Fallback: 30d VWAP from DuckDB forge_market_history
-    unmatched_tids = [tid for tid in type_ids if tid not in cost_map]
+    unmatched_tids = [tid for tid in tids if tid not in cost_map]
     if unmatched_tids:
         vwap_by_tid = query_30d_vwap_by_type_ids(unmatched_tids)
         for tid, vwap in vwap_by_tid.items():
-            if vwap and vwap > 0:
-                cost_map[tid] = {"unit_cost": float(vwap), "source": "EST_VWAP"}
+            if vwap and float(vwap) > 0:
+                cost_map[int(tid)] = {"unit_cost": float(vwap), "source": "EST_VWAP"}
 
     # 5. Unknown fallback
-    for tid in type_ids:
+    for tid in tids:
         if tid not in cost_map:
             cost_map[tid] = {"unit_cost": 0.0, "source": "UNKNOWN"}
 

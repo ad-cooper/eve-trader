@@ -1,15 +1,6 @@
 import { html, useState, useEffect, useMemo, useCallback } from '../lib.js';
-import { fmtISK, copyToClipboard } from '../utils.js';
+import { fmtISK, fmtPreciseISK, fmtSignedISK, copyToClipboard } from '../utils.js';
 import { DeskBadge, MarketLink, FilterPills } from './ui.js';
-
-function fmtPreciseISK(val) {
-  if (val === null || val === undefined) return '--';
-  const num = Number(val);
-  if (!num && num !== 0) return '--';
-  if (Math.abs(num) >= 1e9) return (num / 1e9).toFixed(3) + 'B ISK';
-  if (Math.abs(num) >= 1e6) return (num / 1e6).toFixed(2) + 'M ISK';
-  return num.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' ISK';
-}
 
 export function SellAdvisorTab() {
   const [data, setData] = useState(null);
@@ -99,8 +90,8 @@ export function SellAdvisorTab() {
         </div>
         <div class=${isProfit ? 'bg-emerald-950/20 border border-emerald-800/40 rounded-lg p-4' : 'bg-rose-950/20 border border-rose-800/40 rounded-lg p-4'}>
           <div class="text-xs text-emerald-400 uppercase">Net Est. Profit / Loss</div>
-          <div class=${`text-xl font-bold mt-1 ${isProfit ? 'text-emerald-300' : 'text-rose-300'}`}>${data ? `${isProfit ? '+' : ''}${fmtISK(data.total_profit)}` : '--'}</div>
-          <div class=${`text-[11px] mt-0.5 ${isProfit ? 'text-emerald-400/80' : 'text-rose-400/80'}`}>${isProfit ? '+' : ''}${blendedMargin}% net return</div>
+          <div class=${`text-xl font-bold mt-1 ${isProfit ? 'text-emerald-300' : 'text-rose-300'}`}>${data ? fmtISK(data.total_profit) : '--'}</div>
+          <div class=${`text-[11px] mt-0.5 ${isProfit ? 'text-emerald-400/80' : 'text-rose-400/80'}`}>${fmtISK(blendedMargin)}% net return</div>
         </div>
         <div class="bg-indigo-950/20 border border-indigo-800/40 rounded-lg p-4">
           <div class="text-xs text-indigo-400 uppercase">Ready to Liquidate</div>
@@ -227,17 +218,17 @@ export function SellAdvisorTab() {
                             <td class="py-2.5 px-2 text-right font-bold text-slate-100">${fmtPreciseISK(item.recommended_sell)}</td>
                             <td class="py-2.5 px-3 text-right font-sans">
                               ${item.cost_source === 'UNKNOWN'
-                                ? html`<span class="text-slate-400 font-bold">+${fmtISK(item.profit)}</span><div class="text-[9px] text-slate-500">Gross Proceeds</div>`
+                                ? html`<span class="text-slate-400 font-bold">${fmtSignedISK(item.profit)}</span><div class="text-[9px] text-slate-500">Gross Proceeds</div>`
                                 : html`
                                   <span class=${`font-bold ${item.profit >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
-                                    ${item.profit >= 0 ? '+' : ''}${fmtISK(item.profit)}
+                                    ${fmtSignedISK(item.profit)}
                                   </span>
                                   <div class=${`text-[9px] font-bold ${item.profit >= 0 ? 'text-emerald-500/80' : 'text-rose-500/80'}`}>
-                                    ${item.action_type === 'hold' ? 'Target: ' : ''}${item.profit >= 0 ? '+' : ''}${item.margin_pct}%
+                                    ${item.action_type === 'hold' ? 'Target: ' : ''}${fmtSignedISK(item.margin_pct)}%
                                   </div>
                                   ${item.action_type === 'hold' && item.lowest_ask > 0 && html`
                                     <div class=${`text-[9px] font-mono ${item.spot_profit >= 0 ? 'text-cyan-400' : 'text-slate-500'}`}>
-                                      Now: ${item.spot_profit >= 0 ? '+' : ''}${fmtISK(item.spot_profit)} (${item.spot_profit >= 0 ? '+' : ''}${item.spot_margin_pct}%)
+                                      Now: ${fmtSignedISK(item.spot_profit)} (${fmtSignedISK(item.spot_margin_pct)}%)
                                     </div>
                                   `}
                                 `}

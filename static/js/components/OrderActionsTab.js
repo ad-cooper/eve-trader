@@ -1,5 +1,5 @@
 import { html, useState, useEffect, useCallback } from '../lib.js';
-import { fmtISK, fmtPreciseISK, copyToClipboard } from '../utils.js';
+import { fmtISK, fmtPreciseISK, fmtSignedISK, copyToClipboard } from '../utils.js';
 import { DeskBadge, MarketLink, FilterPills } from './ui.js';
 
 export function OrderActionsTab() {
@@ -77,7 +77,7 @@ export function OrderActionsTab() {
           <div class="text-xs text-slate-400 uppercase">Extra Escrow for Bumps</div>
           <div class="text-xl font-bold text-eveAmber mt-1">${data ? fmtISK(bumpEscrowDelta) : '--'}</div>
           <div class="text-[11px] text-slate-400 mt-0.5">
-            ${data ? `Net wallet impact: ${netIskImpact >= 0 ? '+' : ''}${fmtISK(netIskImpact)}` : 'Top-up needed to match top book'}
+            ${data ? `Net wallet impact: ${fmtSignedISK(netIskImpact)}` : 'Top-up needed to match top book'}
           </div>
         </div>
       </div>
@@ -175,9 +175,8 @@ export function OrderActionsTab() {
                           <td class="p-3 text-right text-slate-300">${fmtPreciseISK(it.market_price)}</td>
                           <td class="p-3 text-right text-eveGreen font-bold">${fmtPreciseISK(it.recommended_price)}</td>
                           <td class="p-3 text-right text-slate-400">${it.unit_cost > 0 ? fmtISK(it.unit_cost) : '--'}</td>
-                          <td class="p-3 text-right text-eveCyan font-semibold">${it.new_margin_pct}%</td>
-                          <td class="p-3 text-right text-eveGreen font-bold">+${fmtISK(it.expected_profit)}</td>
-                          <td class="p-3 text-center">
+                          <td class=${`p-3 text-right font-semibold ${Number(it.new_margin_pct) < 0 ? 'text-rose-400' : 'text-eveCyan'}`}>${it.new_margin_pct}%</td>
+                          <td class=${`p-3 text-right font-bold ${Number(it.expected_profit) < 0 ? 'text-rose-400' : 'text-eveGreen'}`}>${fmtSignedISK(it.expected_profit)}</td>                          <td class="p-3 text-center">
                             <button
                               onClick=${() => handleCopyPrice(it.recommended_price, rowKey)}
                               class=${`bg-emerald-950/60 hover:bg-emerald-900/70 border px-2.5 py-1 rounded text-[10px] font-bold transition ${copiedKey === rowKey ? 'text-white border-emerald-400' : 'text-eveGreen border-emerald-600/70'}`}
@@ -240,8 +239,8 @@ export function OrderActionsTab() {
                           <td class="p-3 text-right text-slate-300">${fmtPreciseISK(it.market_price)}</td>
                           <td class="p-3 text-right text-eveCyan font-bold">${fmtPreciseISK(it.recommended_price)}</td>
                           <td class="p-3 text-right text-eveAmber/90">+${fmtISK(it.escrow_delta)}</td>
-                          <td class="p-3 text-right text-eveCyan font-semibold">${it.new_margin_pct}%</td>
-                          <td class="p-3 text-right text-eveGreen font-bold">+${fmtISK(it.expected_profit)}</td>
+                          <td class=${`p-3 text-right font-semibold ${Number(it.new_margin_pct) < 0 ? 'text-rose-400' : 'text-eveCyan'}`}>${it.new_margin_pct}%</td>
+                          <td class=${`p-3 text-right font-bold ${Number(it.expected_profit) < 0 ? 'text-rose-400' : 'text-eveGreen'}`}>${fmtSignedISK(it.expected_profit)}</td>
                           <td class="p-3 text-center">
                             <button
                               onClick=${() => handleCopyPrice(it.recommended_price, rowKey)}

@@ -14,6 +14,14 @@ export function fmtPreciseISK(val) {
   return num.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' ISK';
 }
 
+export function fmtSignedISK(val) {
+  if (val === null || val === undefined || Number.isNaN(Number(val))) return '--';
+  const num = Number(val);
+  if (num === 0) return fmtISK(0);
+  const absFormatted = fmtISK(Math.abs(num));
+  return num < 0 ? `-${absFormatted}` : `+${absFormatted}`;
+}
+
 export async function copyToClipboard(text) {
   if (navigator.clipboard && window.isSecureContext) {
     try {

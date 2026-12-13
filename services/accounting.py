@@ -288,3 +288,43 @@ def calculate_performance():
 
 def load_performance():
     return read_json(PERF_CACHE_FILE, default={})
+
+def parse_tx_dt(date_val) -> datetime | None:
+    if not date_val:
+        return None
+    if isinstance(date_val, datetime):
+        return (
+            date_val.astimezone(timezone.utc)
+            if date_val.tzinfo
+            else date_val.replace(tzinfo=timezone.utc)
+        )
+    s = str(date_val).strip()
+    if not s:
+        return None
+    if s.endswith("Z"):
+        s = s[:-1] + "+00:00"
+    try:
+        dt = datetime.fromisoformat(s)
+    except ValueError:
+        return None
+    return dt.astimezone(timezone.utc) if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+
+
+def calc_order_age_days(issued_str: str | None, now: datetime | None = None) -> float | None:
+    """
+    Returns order age in days from an ESI ISO timestamp (`issued`),
+    or None if missing or unparseable.
+    """
+    if not isinstance(issued_str, str):
+        return None
+
+    issued_dt = parse_tx_dt(issued_str)
+    if issued_dt is None:
+        return None
+
+    ref_now = parse_tx_dt(now) if now is not None else datetime.now(timezone.utc)
+    if ref_now is None:
+        return None
+
+    age_seconds = (ref_now - issued_dt).total_seconds()
+    return max(0.0, age_seconds / 86400.0)
