@@ -205,7 +205,10 @@ def match_fifo_lots(
     return closed_lots
 
 def calculate_performance():
-    transactions = fetch_wallet_transactions()
+    from constants import WALLET_MODE
+    from services.esi import fetch_active_wallet_transactions
+
+    transactions = fetch_active_wallet_transactions(mode=WALLET_MODE)
     if not transactions:
         return None
 
@@ -219,7 +222,9 @@ def calculate_performance():
     purchases_30d = 0.0
     fifo_events = []
     for tx in transactions:
-        tx_dt = datetime.strptime(tx["date"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+        tx_dt = parse_tx_dt(tx.get("date"))
+        if tx_dt is None:
+            continue
         is_buy = bool(tx["is_buy"])
         qty = tx["quantity"]
         unit_price = tx["unit_price"]
@@ -231,6 +236,7 @@ def calculate_performance():
             "is_buy": is_buy,
             "qty": qty,
             "price": unit_price,
+            "meta": {"wallet_source": tx.get("wallet_source", "personal")},
         })
 
     closed_lots = match_fifo_lots(fifo_events, unmatched_cost_ratio=0.88)
@@ -284,7 +290,6 @@ def calculate_performance():
 
     write_json(PERF_CACHE_FILE, perf)
     return perf
-
 
 def load_performance():
     return read_json(PERF_CACHE_FILE, default={})

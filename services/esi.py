@@ -14,6 +14,10 @@ from services.storage import read_json, write_json
 
 from constants import (
     ASSETS_CACHE_FILE,
+    CORP_ORDERS_CACHE_FILE,
+    CORP_WALLET_CACHE_FILE,
+    CORP_WALLET_DIVISION,
+    CORP_WALLET_TX_CACHE_FILE,
     ESI_BASE_URL,
     ESI_HEADERS,
     HISTORY_CACHE_FILE,
@@ -24,7 +28,8 @@ from constants import (
     PERIMETER_SYSTEM_ID,
     REGION_THE_FORGE,
     WALLET_CACHE_FILE,
-    WALLET_TX_CACHE_FILE
+    WALLET_MODE,
+    WALLET_TX_CACHE_FILE,
 )
 
 _ESI_SESSION: requests.Session | None = None
@@ -782,3 +787,180 @@ def inspect_ledger_books(
 
     with ThreadPoolExecutor(max_workers=max_workers) as pool:
         return list(pool.map(_check_one, clean_items))
+
+_MEM_CORP_ID_CACHE: dict = {"character_id": None, "corporation_id": None, "timestamp": 0.0}
+_MEM_CORP_ORDERS_CACHE: dict = {"corp_id": None, "division": None, "timestamp": 0.0, "orders": None}
+_MEM_CORP_WALLET_BAL_CACHE: dict = {"character_id": None, "timestamp": 0.0, "balance": 0.0}
+_MEM_CORP_WALLET_TX_CACHE: dict = {"character_id": None, "timestamp": 0.0, "transactions": []}
+
+def get_character_corporation_id(character_id: int | None = None) -> int | None:
+    tokens = load_sso_tokens() or {}
+    cid = int(character_id or tokens.get("character_id") or 0)
+    if not cid:
+        return None
+    now = time.time()
+    if _MEM_CORP_ID_CACHE["character_id"] == cid and (now - _MEM_CORP_ID_CACHE["timestamp"]) < 3600:
+        return _MEM_CORP_ID_CACHE["corporation_id"]
+
+    token = get_valid_access_token()
+    if not token:
+        return _MEM_CORP_ID_CACHE["corporation_id"]
+
+    res = _esi_request_json(
+        "GET",
+        f"{ESI_BASE_URL}/characters/{cid}/",
+        params={"datasource": "tranquility"},
+        headers={"Authorization": f"Bearer {token}"},
+        context=f"char_info cid={cid}",
+    )
+    corp_id = int(res["corporation_id"]) if isinstance(res, dict) and res.get("corporation_id") else None
+    if corp_id:
+        _MEM_CORP_ID_CACHE.update({"character_id": cid, "corporation_id": corp_id, "timestamp": now})
+    return corp_id
+
+def fetch_corp_orders(
+    division: int = CORP_WALLET_DIVISION,
+    force_refresh: bool = False,
+    max_age_seconds: int = 30,
+):
+    corp_id = get_character_corporation_id()
+    if not corp_id:
+        return None
+    now = time.time()
+
+    if not force_refresh:
+        if (
+            _MEM_CORP_ORDERS_CACHE.get("corp_id") == corp_id
+            and _MEM_CORP_ORDERS_CACHE.get("division") == division
+            and _MEM_CORP_ORDERS_CACHE.get("orders") is not None
+            and (now - float(_MEM_CORP_ORDERS_CACHE.get("timestamp", 0.0))) < max_age_seconds
+        ):
+            return _MEM_CORP_ORDERS_CACHE["orders"]
+
+        cached = read_json(CORP_ORDERS_CACHE_FILE)
+        if isinstance(cached, dict) and cached.get("corp_id") == corp_id and cached.get("division") == division:
+            if (now - float(cached.get("timestamp", 0.0))) < max_age_seconds:
+                _MEM_CORP_ORDERS_CACHE.update({"corp_id": corp_id, "division": division, "timestamp": now, "orders": cached})
+                return cached
+
+    token = get_valid_access_token()
+    if not token:
+        return _MEM_CORP_ORDERS_CACHE.get("orders")
+
+    raw = _esi_request_json(
+        "GET",
+        f"{ESI_BASE_URL}/corporations/{corp_id}/orders/",
+        params={"datasource": "tranquility"},
+        headers={"Authorization": f"Bearer {token}"},
+        context=f"corp_orders corp_id={corp_id}",
+        paginated=True,
+    )
+    if not isinstance(raw, list):
+        return _MEM_CORP_ORDERS_CACHE.get("orders")
+
+    buys, sells = {}, {}
+    escrow = 0.0
+    for o in raw:
+        if division is not None and int(o.get("wallet_division") or 1) != int(division):
+            continue
+        tid = str(o["type_id"])
+        info = {
+            "order_id": o["order_id"],
+            "price": o["price"],
+            "volume_remain": o["volume_remain"],
+            "volume_total": o.get("volume_total", o["volume_remain"]),
+            "escrow": float(o.get("escrow") or (o["price"] * o["volume_remain"])),
+            "issued": o.get("issued"),
+            "wallet_source": "corp",
+            "division": int(o.get("wallet_division") or 1),
+        }
+        if o.get("is_buy_order"):
+            buys.setdefault(tid, []).append(info)
+            escrow += info["escrow"]
+        else:
+            sells.setdefault(tid, []).append(info)
+
+    cache = {
+        "corp_id": corp_id,
+        "division": division,
+        "timestamp": now,
+        "buys": buys,
+        "sells": sells,
+        "count": sum(len(v) for v in buys.values()) + sum(len(v) for v in sells.values()),
+        "total_escrow": escrow,
+    }
+    write_json(CORP_ORDERS_CACHE_FILE, cache)
+    _MEM_CORP_ORDERS_CACHE.update({"corp_id": corp_id, "division": division, "timestamp": now, "orders": cache})
+    return cache
+
+def fetch_corp_wallet_balance(division: int = CORP_WALLET_DIVISION, force_refresh: bool = False) -> float:
+    corp_id = get_character_corporation_id()
+    if not corp_id:
+        return 0.0
+    cache_key = corp_id * 100 + int(division)
+
+    def _fetch():
+        token = get_valid_access_token()
+        if not token:
+            return None
+        rows = _esi_request_json(
+            "GET",
+            f"{ESI_BASE_URL}/corporations/{corp_id}/wallets/",
+            params={"datasource": "tranquility"},
+            headers={"Authorization": f"Bearer {token}"},
+            context=f"corp_wallet corp_id={corp_id}",
+        )
+        if not isinstance(rows, list):
+            return None
+        for r in rows:
+            if int(r.get("division") or 0) == int(division):
+                return float(r.get("balance") or 0.0)
+        return 0.0
+
+    val = _cached_esi_get(
+        _MEM_CORP_WALLET_BAL_CACHE, CORP_WALLET_CACHE_FILE, cache_key, 300, "balance", 0.0, _fetch, force_refresh=force_refresh
+    )
+    return float(val or 0.0)
+
+def fetch_corp_wallet_transactions(division: int = CORP_WALLET_DIVISION, force_refresh: bool = False, max_age_seconds: int = 300) -> list:
+    corp_id = get_character_corporation_id()
+    if not corp_id:
+        return []
+    cache_key = corp_id * 100 + int(division)
+
+    def _fetch():
+        token = get_valid_access_token()
+        if not token:
+            return None
+        rows = _esi_request_json(
+            "GET",
+            f"{ESI_BASE_URL}/corporations/{corp_id}/wallets/{division}/transactions/",
+            params={"datasource": "tranquility"},
+            headers={"Authorization": f"Bearer {token}"},
+            context=f"corp_wallet_tx corp_id={corp_id} div={division}",
+            paginated=True,
+        )
+        return rows if isinstance(rows, list) else None
+
+    return _cached_esi_get(
+        _MEM_CORP_WALLET_TX_CACHE, CORP_WALLET_TX_CACHE_FILE, cache_key, max_age_seconds, "transactions", [], _fetch, force_refresh=force_refresh
+    )
+
+def fetch_active_wallet_balance(force_refresh: bool = False, mode: str = WALLET_MODE) -> float:
+    total = 0.0
+    if mode in ("personal", "hybrid"):
+        total += float(fetch_wallet_balance(force_refresh=force_refresh) or 0.0)
+    if mode in ("corp", "hybrid"):
+        total += float(fetch_corp_wallet_balance(force_refresh=force_refresh) or 0.0)
+    return total
+
+def fetch_active_wallet_transactions(force_refresh: bool = False, max_age_seconds: int = 300, mode: str = WALLET_MODE) -> list:
+    txs = []
+    if mode in ("personal", "hybrid"):
+        for t in fetch_wallet_transactions(force_refresh=force_refresh, max_age_seconds=max_age_seconds) or []:
+            txs.append({**t, "wallet_source": "personal"})
+    if mode in ("corp", "hybrid"):
+        for t in fetch_corp_wallet_transactions(force_refresh=force_refresh, max_age_seconds=max_age_seconds) or []:
+            txs.append({**t, "wallet_source": "corp"})
+    txs.sort(key=lambda x: str(x.get("date") or ""))
+    return txs

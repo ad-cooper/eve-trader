@@ -7,10 +7,11 @@ from services.desk import Desk
 from services.storage import (
     load_cached_orders,
     load_market_prices_cache,
+    load_merged_orders,
     load_all_desk_ledgers,
     load_desk_csv,
     read_json,
-    write_json
+    write_json,
 )
 from services.accounting import calc_line_financials
 from services.esi import (
@@ -24,11 +25,11 @@ from services.analytics_db import (
     query_30d_vwap_by_type_ids,
     query_earliest_buy_and_snapshot_dates
 )
-
 from constants import (
     JITA_STATION_ID,
     MARKET_CACHE_FILE,
-    ORDERS_CACHE_FILE
+    ORDERS_CACHE_FILE,
+    WALLET_MODE,
 )
 
 def load_cached_market_telemetry() -> dict:
@@ -92,7 +93,7 @@ def update_ledger_market_prices():
 
     tid_set = {int(it["type_id"]) for it in all_items if it.get("type_id")}
 
-    orders = load_cached_orders() or {}
+    orders = load_merged_orders(WALLET_MODE) or {}
     active_buy_tids = {int(k) for k in (orders.get("buys") or {}).keys() if str(k).isdigit()}
     active_sell_tids = {int(k) for k in (orders.get("sells") or {}).keys() if str(k).isdigit()}
     tid_set |= active_buy_tids | active_sell_tids

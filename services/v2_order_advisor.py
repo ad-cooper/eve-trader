@@ -17,6 +17,7 @@ from services.desk_config import LiveOrderPricing
 from services.esi import (
     fetch_character_assets,
     fetch_character_orders,
+    fetch_corp_orders,
     fetch_station_books_top,
     get_14d_average_volume,
     load_cached_assets
@@ -30,16 +31,26 @@ from services.sde import get_latest_ledger_targets, resolve_type_ids
 from services.storage import (
     load_all_desk_ledgers,
     load_cached_orders,
-    load_market_prices_cache
+    load_market_prices_cache,
+    load_merged_orders
 )
 from constants import (
-    ORDERS_CACHE_FILE
+    ORDERS_CACHE_FILE,
+    WALLET_MODE,
 )
 
 MAX_SELL_AGE_DAYS = 14.0
 AGE_OUT_MIN_MARGIN_PCT = -10.0
 DUMP_AGE_DAYS = 30.0
 DUMP_MIN_MARGIN_PCT = -35.0
+
+def _normalize_order_entries(raw_entry) -> list[dict]:
+    if isinstance(raw_entry, list):
+        return [o for o in raw_entry if isinstance(o, dict)]
+    if isinstance(raw_entry, dict):
+        return [raw_entry]
+    return []
+
 
 def _inject_orphaned_sells(eg: list, tac: list, hld: list, sells: dict, market_prices: dict):
     """Surfaces active sell orders whose items rotated out of all CSV ledgers."""
@@ -76,53 +87,58 @@ def _inject_orphaned_sells(eg: list, tac: list, hld: list, sells: dict, market_p
 
     for tid_int in orphan_sell_tids:
         tid_str = str(tid_int)
-        s = sells.get(tid_str) or {}
-        my_p = float(s.get("price") or 0.0)
-        qty = int(s.get("volume_remain") or 1)
-        if my_p <= 0 or qty <= 0:
+        sell_list = _normalize_order_entries(sells.get(tid_str))
+        if not sell_list:
             continue
 
         desk_key, last_sell = desk_lookup.get(tid_int, ("evergreen", 0.0))
         target_list = buckets.get(desk_key, eg)
         p_info = market_prices.get(tid_str) or {}
         live_ask = p_info.get("lowest_ask")
-
         item_name = _ORPHAN_NAME_CACHE.get(tid_int, f"Type {tid_int}")
 
-        target_sell = round(float(last_sell), 2) if last_sell > 0 else round(my_p, 2)
-        prox_pct = (
-            round((float(live_ask) / my_p) * 100.0, 1)
-            if (live_ask is not None and float(live_ask) > 0.0 and my_p > 0.0)
-            else None
-        )
-        diff_pct = (
-            round(((float(live_ask) - my_p) / my_p) * 100.0, 1)
-            if (live_ask is not None and float(live_ask) > 0.0 and my_p > 0.0)
-            else 0.0
-        )
+        for s in sell_list:
+            my_p = float(s.get("price") or 0.0)
+            qty = int(s.get("volume_remain") or 1)
+            if my_p <= 0 or qty <= 0:
+                continue
 
-        row = {
-            "type_id": tid_int,
-            "name": item_name,
-            "desk_type": desk_key,
-            "qty": qty,
-            "dump_freq": 0.0,
-            "target_buy": 0.0,
-            "target_sell": target_sell,
-            "live_ask": live_ask,
-            "ask_polled": tid_str in market_prices,
-            "proximity_pct": prox_pct,
-            "diff_pct": diff_pct,
-            "char_status": "SELL_ACTIVE",
-            "my_price": my_p,
-            "my_qty": qty,
-            "escrow": 0.0,
-            "price_synced": True,
-            "action_code": "SELL_ACTIVE",
-            "action_text": "ORPHAN SELL LISTED",
-            "is_orphan_sell": True,
-        }
-        target_list.insert(0, row)
+            target_sell = round(float(last_sell), 2) if last_sell > 0 else round(my_p, 2)
+            prox_pct = (
+                round((float(live_ask) / my_p) * 100.0, 1)
+                if (live_ask is not None and float(live_ask) > 0.0 and my_p > 0.0)
+                else None
+            )
+            diff_pct = (
+                round(((float(live_ask) - my_p) / my_p) * 100.0, 1)
+                if (live_ask is not None and float(live_ask) > 0.0 and my_p > 0.0)
+                else 0.0
+            )
+
+            row = {
+                "type_id": tid_int,
+                "order_id": s.get("order_id"),
+                "wallet_source": s.get("wallet_source", "personal"),
+                "name": item_name,
+                "desk_type": desk_key,
+                "qty": qty,
+                "dump_freq": 0.0,
+                "target_buy": 0.0,
+                "target_sell": target_sell,
+                "live_ask": live_ask,
+                "ask_polled": tid_str in market_prices,
+                "proximity_pct": prox_pct,
+                "diff_pct": diff_pct,
+                "char_status": "SELL_ACTIVE",
+                "my_price": my_p,
+                "my_qty": qty,
+                "escrow": 0.0,
+                "price_synced": True,
+                "action_code": "SELL_ACTIVE",
+                "action_text": "ORPHAN SELL LISTED",
+                "is_orphan_sell": True,
+            }
+            target_list.insert(0, row)
 
 def _resolve_orphan_eff_sell(last_sell: float | None, live_ask: float | None) -> float:
     """
@@ -174,31 +190,44 @@ def _get_hangar_buy_cancel_reasons(
     # 1. Small / partial orders: only flag if margin is below cancel_floor
     for tid in buy_tids:
         row = rows_by_tid.get(tid) or {}
-        b_info = buys_lookup.get(str(tid)) or {}
+        raw_b = buys_lookup.get(str(tid))
+        buy_entries = (
+            [x for x in raw_b if isinstance(x, dict)]
+            if isinstance(raw_b, list)
+            else ([raw_b] if isinstance(raw_b, dict) else [])
+        )
+        if not buy_entries:
+            buy_entries = [{}]
+
         desk_type = str(row.get("desk_type") or "evergreen").lower()
         cfg = Desk.get_desk_profile(desk_type)
-
-        my_price = float(b_info.get("price") or row.get("my_price") or 0.0)
-        vol_rem = int(b_info.get("volume_remain") or row.get("my_qty") or 0)
-        vol_tot = int(b_info.get("volume_total") or vol_rem)
         target_sell = float(row.get("target_sell") or 0.0)
-
-        if my_price <= 0 or vol_rem <= 0 or target_sell <= 0:
+        if target_sell <= 0:
             continue
 
-        cur_margin = calc_projected_margin(my_price, target_sell)
-        if cur_margin >= cfg.cancel_floor:
-            continue
+        for b_info in buy_entries:
+            my_price = float(b_info.get("price") or row.get("my_price") or 0.0)
+            vol_rem = int(b_info.get("volume_remain") or row.get("my_qty") or 0)
+            vol_tot = int(b_info.get("volume_total") or vol_rem)
 
-        actual_escrow = float(b_info.get("escrow") or row.get("escrow") or 0.0)
-        remaining_notional = my_price * vol_rem
-        is_partial = (vol_tot > vol_rem > 0) or (hangar_qtys.get(tid, 0) > 0 and vol_rem > 0)
-        display_isk = actual_escrow if actual_escrow > 0 else remaining_notional
+            if my_price <= 0 or vol_rem <= 0:
+                continue
 
-        if is_partial and remaining_notional < (cfg.min_line_cap * 0.50):
-            reasons[tid] = f"PARTIAL STUB ({display_isk / 1e6:.1f}M - LOW MARGIN - CANCEL)"
-        elif remaining_notional < (cfg.min_line_cap * 0.25):
-            reasons[tid] = f"SMALL ORDER ({display_isk / 1e6:.1f}M - LOW MARGIN - CANCEL)"
+            cur_margin = calc_projected_margin(my_price, target_sell)
+            if cur_margin >= cfg.cancel_floor:
+                continue
+
+            actual_escrow = float(b_info.get("escrow") or row.get("escrow") or 0.0)
+            remaining_notional = my_price * vol_rem
+            is_partial = (vol_tot > vol_rem > 0) or (hangar_qtys.get(tid, 0) > 0 and vol_rem > 0)
+            display_isk = actual_escrow if actual_escrow > 0 else remaining_notional
+
+            if is_partial and remaining_notional < (cfg.min_line_cap * 0.50):
+                reasons[tid] = f"PARTIAL STUB ({display_isk / 1e6:.1f}M - LOW MARGIN - CANCEL)"
+                break
+            elif remaining_notional < (cfg.min_line_cap * 0.25):
+                reasons[tid] = f"SMALL ORDER ({display_isk / 1e6:.1f}M - LOW MARGIN - CANCEL)"
+                break
 
     overlapping_tids = [tid for tid, q in hangar_qtys.items() if q > 0 and tid not in reasons]
     if not overlapping_tids:
@@ -216,7 +245,13 @@ def _get_hangar_buy_cancel_reasons(
 
     for tid in overlapping_tids:
         row = rows_by_tid.get(tid) or {}
-        b_info = buys_lookup.get(str(tid)) or {}
+        raw_b = buys_lookup.get(str(tid))
+        buy_entries = (
+            [x for x in raw_b if isinstance(x, dict)]
+            if isinstance(raw_b, list)
+            else ([raw_b] if isinstance(raw_b, dict) else [])
+        )
+        b_info = max(buy_entries, key=lambda x: float(x.get("price") or 0.0)) if buy_entries else {}
         desk_type = str(row.get("desk_type") or "evergreen").lower()
         cfg = Desk.get_desk_profile(desk_type)
 
@@ -323,7 +358,6 @@ def annotate_desk_items(items: list, desk_type: str, market_prices: dict, buys: 
         item["target_sell"] = t_sell
         item["qty"] = qty
 
-        # Centralized accounting math
         financials = calc_line_financials(t_buy, t_sell, qty)
         item.update(financials)
 
@@ -334,12 +368,17 @@ def annotate_desk_items(items: list, desk_type: str, market_prices: dict, buys: 
             item["proximity_pct"] = None
             item["diff_pct"] = 0.0
 
-        if tid in buys:
-            b = buys[tid]
+        buy_list = _normalize_order_entries(buys.get(tid)) if tid in buys else []
+        sell_list = _normalize_order_entries(sells.get(tid)) if tid in sells else []
+
+        if buy_list:
+            b = max(buy_list, key=lambda x: float(x.get("price") or 0.0))
+            item["order_id"] = b.get("order_id")
+            item["wallet_source"] = b.get("wallet_source", "personal")
             item["char_status"] = "BUY_ACTIVE"
             item["my_price"] = b["price"]
             item["my_qty"] = b["volume_remain"]
-            item["escrow"] = float(b.get("escrow", item.get("capital", 0.0)))
+            item["escrow"] = sum(float(x.get("escrow", x.get("price", 0.0) * x.get("volume_remain", 0))) for x in buy_list)
             item["price_synced"] = abs(b["price"] - t_buy) / t_buy < lcfg.price_sync_tolerance if t_buy > 0 else True
             dump_f = float(item.get("dump_freq", 0.0))
             code, label = v2_evaluate_order_action(
@@ -356,15 +395,19 @@ def annotate_desk_items(items: list, desk_type: str, market_prices: dict, buys: 
             )
             item["action_code"] = code
             item["action_text"] = label
-        elif tid in sells:
-            s = sells[tid]
+        elif sell_list:
+            s = min(sell_list, key=lambda x: float(x.get("price") or float("inf")))
+            item["order_id"] = s.get("order_id")
+            item["wallet_source"] = s.get("wallet_source", "personal")
             item["char_status"] = "SELL_ACTIVE"
             item["my_price"] = s["price"]
-            item["my_qty"] = s["volume_remain"]
+            item["my_qty"] = sum(int(x.get("volume_remain") or 0) for x in sell_list)
             item["price_synced"] = True
             item["action_code"] = "SELL_ACTIVE"
             item["action_text"] = "SELL LISTED"
         else:
+            item["order_id"] = None
+            item["wallet_source"] = None
             item["char_status"] = "UNPLACED"
             item["escrow"] = 0.0
             item["my_price"] = None
@@ -416,7 +459,6 @@ def annotate_desk_items(items: list, desk_type: str, market_prices: dict, buys: 
                     item["action_code"] = "UNPLACED"
                     item["action_text"] = "NEW ORDER"
             else:
-                desk_cfg = Desk.get_desk_profile(desk_type)
                 raw_allow = item.get("allow_new_buy", True)
                 allow_new_buy = str(raw_allow).strip().lower() not in ("false", "0", "no")
                 eff_live_sell = min(t_sell, float(live_ask)) if (live_ask and float(live_ask) > 0) else t_sell
@@ -427,6 +469,7 @@ def annotate_desk_items(items: list, desk_type: str, market_prices: dict, buys: 
                 else:
                     item["action_code"] = "UNPLACED"
                     item["action_text"] = "READY TO PLACE"
+
     if desk_type == "hold":
         active_items = [it for it in items if it.get("char_status") != "UNPLACED"]
         unplaced_prime = [
@@ -471,78 +514,80 @@ def _inject_orphaned_buys(eg: list, tac: list, hld: list, buys: dict, market_pri
 
     for tid_int in orphan_tids:
         tid_str = str(tid_int)
-        b = buys.get(tid_str)
+        buy_list = _normalize_order_entries(buys.get(tid_str))
+        if not buy_list:
+            continue
+
         desk_key, last_sell = desk_lookup.get(tid_int, ("evergreen", 0.0))
         target_list = buckets.get(desk_key, eg)
         p_info = market_prices.get(tid_str) or {}
         live_ask = p_info.get("lowest_ask")
-        my_p = float(b.get("price", 0.0))
-        qty = int(b.get("volume_remain", 1))
-        escrow = float(b.get("escrow", my_p * qty))
-
         item_name = name_map.get(tid_int, f"Type {tid_int}")
 
-        eff_sell = _resolve_orphan_eff_sell(last_sell, live_ask)
+        for b in buy_list:
+            my_p = float(b.get("price", 0.0))
+            qty = int(b.get("volume_remain", 1))
+            escrow = float(b.get("escrow", my_p * qty))
+            eff_sell = _resolve_orphan_eff_sell(last_sell, live_ask)
 
-        fin = (
-            calc_line_financials(my_p, eff_sell, qty)
-            if eff_sell > 0
-            else {
-                "cost_unit": round(calc_unit_cost(my_p), 2),
-                "net_proceeds_unit": 0.0,
-                "profit_unit": 0.0,
-                "capital": round(escrow, 2),
-                "profit": 0.0,
-                "net_margin": 0.0,
+            fin = (
+                calc_line_financials(my_p, eff_sell, qty)
+                if eff_sell > 0
+                else {
+                    "cost_unit": round(calc_unit_cost(my_p), 2),
+                    "net_proceeds_unit": 0.0,
+                    "profit_unit": 0.0,
+                    "capital": round(escrow, 2),
+                    "profit": 0.0,
+                    "net_margin": 0.0,
+                }
+            )
+
+            net_margin = float(fin.get("net_margin") or 0.0)
+            cancel_floor = Desk.get_desk_profile(desk_key).cancel_floor
+            has_valid_exit = eff_sell > 0.0
+            meets_margin_floor = net_margin >= cancel_floor
+            should_cancel = (not has_valid_exit) or (not meets_margin_floor)
+
+            prox_pct = (
+                round((float(live_ask) / eff_sell) * 100.0, 1)
+                if (live_ask is not None and float(live_ask) > 0.0 and eff_sell > 0.0)
+                else None
+            )
+            diff_pct = (
+                round(((float(live_ask) - eff_sell) / eff_sell) * 100.0, 1)
+                if (live_ask is not None and float(live_ask) > 0.0 and eff_sell > 0.0)
+                else 0.0
+            )
+
+            row = {
+                "type_id": tid_int,
+                "order_id": b.get("order_id"),
+                "wallet_source": b.get("wallet_source", "personal"),
+                "name": item_name,
+                "desk_type": desk_key,
+                "qty": qty,
+                "dump_freq": 0.0,
+                "target_buy": round(my_p, 2),
+                "target_sell": eff_sell,
+                "live_ask": live_ask,
+                "ask_polled": tid_str in market_prices,
+                "proximity_pct": prox_pct,
+                "diff_pct": diff_pct,
+                "char_status": "BUY_ACTIVE",
+                "my_price": my_p,
+                "my_qty": qty,
+                "escrow": round(escrow, 2),
+                "price_synced": True,
+                "action_code": "CANCEL_DROPPED" if should_cancel else "PATIENT",
+                "action_text": (
+                    "DROPPED & LOW MARGIN (CANCEL)"
+                    if should_cancel
+                    else f"ROTATED OUT (HOLD +{net_margin:.1f}%)"
+                ),
             }
-        )
-
-        net_margin = float(fin.get("net_margin") or 0.0)
-        cancel_floor = Desk.get_desk_profile(desk_key).cancel_floor
-        has_valid_exit = eff_sell > 0.0
-        meets_margin_floor = net_margin >= cancel_floor
-
-        # Keep rotated-out orders in HOLD mode whenever they have a valid exit price,
-        # aren't blacklisted, and meet or exceed the desk's cancel_floor.
-        should_cancel = (not has_valid_exit) or (not meets_margin_floor)
-
-        prox_pct = (
-            round((float(live_ask) / eff_sell) * 100.0, 1)
-            if (live_ask is not None and float(live_ask) > 0.0 and eff_sell > 0.0)
-            else None
-        )
-        diff_pct = (
-            round(((float(live_ask) - eff_sell) / eff_sell) * 100.0, 1)
-            if (live_ask is not None and float(live_ask) > 0.0 and eff_sell > 0.0)
-            else 0.0
-        )
-
-        row = {
-            "type_id": tid_int,
-            "name": item_name,
-            "desk_type": desk_key,
-            "qty": qty,
-            "dump_freq": 0.0,
-            "target_buy": round(my_p, 2),
-            "target_sell": eff_sell,
-            "live_ask": live_ask,
-            "ask_polled": tid_str in market_prices,
-            "proximity_pct": prox_pct,
-            "diff_pct": diff_pct,
-            "char_status": "BUY_ACTIVE",
-            "my_price": my_p,
-            "my_qty": qty,
-            "escrow": round(escrow, 2),
-            "price_synced": True,
-            "action_code": "CANCEL_DROPPED" if should_cancel else "PATIENT",
-            "action_text": (
-                "DROPPED & LOW MARGIN (CANCEL)"
-                if should_cancel
-                else f"ROTATED OUT (HOLD +{net_margin:.1f}%)"
-            ),
-        }
-        row.update(fin)
-        target_list.insert(0, row)
+            row.update(fin)
+            target_list.insert(0, row)
 
 _DESK_ANNOTATION_CACHE = None
 _DESK_CACHE_TIME = 0.0
@@ -837,19 +882,25 @@ def _select_desk_rows(desk: str, eg: list, tac: list, hld: list) -> list:
 
 def v2_get_order_actions(desk: str = "all", refresh_live: bool = False) -> dict:
     """
-    Collects active SELL undercuts and BUY bid bumps separately from orders to cancel.
+    Collects active SELL undercuts and BUY bid bumps separately from orders to cancel
+    across personal and/or corp order caches.
     """
     if refresh_live:
-        orders = fetch_character_orders(force_refresh=True) or {}
+        if WALLET_MODE in ("personal", "hybrid"):
+            fetch_character_orders(force_refresh=True)
+        if WALLET_MODE in ("corp", "hybrid"):
+            fetch_corp_orders(force_refresh=True)
+        orders = load_merged_orders(WALLET_MODE) or {}
         market_prices = update_ledger_market_prices()
         _invalidate_desk_annotation_cache()
     else:
-        orders = load_cached_orders() or {}
+        orders = load_merged_orders(WALLET_MODE) or {}
         market_prices = load_market_prices_cache() or {}
 
     eg, tac, hld = get_annotated_desks(orders, market_prices)
     rows = _select_desk_rows(desk, eg, tac, hld)
 
+    buys_cache = orders.get("buys") or {}
     sells_cache = orders.get("sells") or {}
 
     rows_by_tid = {int(r["type_id"]): r for r in rows if r.get("type_id")}
@@ -857,7 +908,7 @@ def v2_get_order_actions(desk: str = "all", refresh_live: bool = False) -> dict:
         int(r["type_id"]) for r in rows if r.get("type_id") and r.get("char_status") == "BUY_ACTIVE"
     ]
     hangar_cancel_reasons = _get_hangar_buy_cancel_reasons(
-        active_buy_tids, rows_by_tid, market_prices, buys_cache=orders.get("buys") or {}
+        active_buy_tids, rows_by_tid, market_prices, buys_cache=buys_cache
     )
     sell_tids = [
         int(r["type_id"]) for r in rows if r.get("type_id") and r.get("char_status") == "SELL_ACTIVE"
@@ -901,61 +952,74 @@ def v2_get_order_actions(desk: str = "all", refresh_live: bool = False) -> dict:
         )
 
         if status == "BUY_ACTIVE":
-            my_price = float(r.get("my_price") or 0.0)
-            qty = int(r.get("my_qty") or r.get("qty") or 1)
-            target_sell = float(r.get("target_sell") or 0.0)
-            escrow = float(r.get("escrow") or (my_price * qty))
+            buy_orders = _normalize_order_entries(buys_cache.get(tid_str))
+            if not buy_orders:
+                buy_orders = [{
+                    "order_id": r.get("order_id"),
+                    "price": r.get("my_price"),
+                    "volume_remain": r.get("my_qty"),
+                    "escrow": r.get("escrow"),
+                    "wallet_source": r.get("wallet_source", "personal"),
+                }]
 
             hangar_reason = hangar_cancel_reasons.get(tid)
-            if hangar_reason:
-                cancels.append(
-                    _build_buy_cancel_payload(
+            for b_order in buy_orders:
+                my_price = float(b_order.get("price") or 0.0)
+                qty = int(b_order.get("volume_remain") or r.get("qty") or 1)
+                target_sell = float(r.get("target_sell") or 0.0)
+                escrow = float(b_order.get("escrow") or (my_price * qty))
+                source = b_order.get("wallet_source", "personal")
+                oid = b_order.get("order_id")
+
+                if hangar_reason:
+                    payload = _build_buy_cancel_payload(
                         r, tid, desk_upper, my_price, qty, target_sell, escrow,
                         top_buy, live_ask, "CANCEL_HANGAR_LOSS", hangar_reason,
                     )
-                )
-            elif action_code == "BUMP_VIABLE" and top_buy > 0:
-                buy_bumps.append(
-                    _build_buy_bump_payload(
+                    payload["order_id"] = oid
+                    payload["wallet_source"] = source
+                    cancels.append(payload)
+                elif action_code == "BUMP_VIABLE" and top_buy > 0:
+                    payload = _build_buy_bump_payload(
                         r, tid, desk_upper, my_price, qty, target_sell, top_buy, action_code,
                     )
-                )
-            elif action_code.startswith("CANCEL_"):
-                cancels.append(
-                    _build_buy_cancel_payload(
+                    payload["order_id"] = oid
+                    payload["wallet_source"] = source
+                    buy_bumps.append(payload)
+                elif action_code.startswith("CANCEL_"):
+                    payload = _build_buy_cancel_payload(
                         r, tid, desk_upper, my_price, qty, target_sell, escrow,
                         top_buy, live_ask, action_code, r.get("action_text") or "CANCEL ORDER",
                     )
-                )
+                    payload["order_id"] = oid
+                    payload["wallet_source"] = source
+                    cancels.append(payload)
 
         elif status == "SELL_ACTIVE" and tid_str in sells_cache:
-            sell_order = sells_cache[tid_str]
-            real_cost = float((cost_basis_map.get(tid) or {}).get("unit_cost") or 0.0)
-            age_days = calc_order_age_days(sell_order.get("issued"))
-            if age_days is None:
-                print(
-                    f"[AGE_NONE] tid={tid} name={r.get('name')} "
-                    f"issued={sell_order.get('issued')!r} age_out={r.get('age_out')!r}"
+            sell_orders = _normalize_order_entries(sells_cache.get(tid_str))
+            for sell_order in sell_orders:
+                real_cost = float((cost_basis_map.get(tid) or {}).get("unit_cost") or 0.0)
+                age_days = calc_order_age_days(sell_order.get("issued"))
+                if age_days is None:
+                    print(
+                        f"[AGE_NONE] tid={tid} name={r.get('name')} "
+                        f"issued={sell_order.get('issued')!r} age_out={r.get('age_out')!r}"
+                    )
+                kind, payload = _evaluate_sell_order_action(
+                    r, desk_type, sell_order, live_ask,
+                    real_unit_cost=real_cost, age_days=age_days,
+                    max_age_days=MAX_SELL_AGE_DAYS, age_out_min_margin_pct=AGE_OUT_MIN_MARGIN_PCT,
+                    dump_age_days=DUMP_AGE_DAYS, dump_min_margin_pct=DUMP_MIN_MARGIN_PCT,
                 )
-            kind, payload = _evaluate_sell_order_action(
-                r,
-                desk_type,
-                sell_order,
-                live_ask,
-                real_unit_cost=real_cost,
-                age_days=age_days,
-                max_age_days=MAX_SELL_AGE_DAYS,
-                age_out_min_margin_pct=AGE_OUT_MIN_MARGIN_PCT,
-                dump_age_days=DUMP_AGE_DAYS,
-                dump_min_margin_pct=DUMP_MIN_MARGIN_PCT,
-            )
-            if payload is not None and age_days is not None:
-                payload["age_days"] = round(age_days, 1)
-
-            if kind == "BUMP" and payload:
-                sell_bumps.append(payload)
-            elif kind == "CANCEL" and payload:
-                cancels.append(payload)
+                if payload is not None:
+                    payload["order_id"] = sell_order.get("order_id")
+                    payload["wallet_source"] = sell_order.get("wallet_source", "personal")
+                    if age_days is not None:
+                        payload["age_days"] = round(age_days, 1)
+                    if kind == "BUMP":
+                        sell_bumps.append(payload)
+                    elif kind == "CANCEL":
+                        cancels.append(payload)
 
     sell_bumps.sort(key=lambda x: (-x["expected_profit"], x["name"] or ""))
     buy_bumps.sort(key=lambda x: (-x["expected_profit"], x["name"] or ""))

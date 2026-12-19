@@ -3,9 +3,11 @@ import json
 import pandas as pd
 
 from constants import (
+    CORP_ORDERS_CACHE_FILE,
     LEDGER_DIR,
     MARKET_CACHE_FILE,
-    ORDERS_CACHE_FILE
+    ORDERS_CACHE_FILE,
+    WALLET_MODE
 )
 
 def read_json(path: str, default=None):
@@ -69,3 +71,38 @@ def get_desk_claimed_type_ids(include_active_orders: bool = True) -> set[int]:
                 if str(k).isdigit():
                     tids.add(int(k))
     return tids
+
+def load_cached_corp_orders() -> dict:
+    return read_json(
+        CORP_ORDERS_CACHE_FILE,
+        default={"buys": {}, "sells": {}, "count": 0, "total_escrow": 0.0},
+    )
+
+def load_merged_orders(mode: str = WALLET_MODE) -> dict:
+    char_orders = load_cached_orders() if mode in ("personal", "hybrid") else {}
+    corp_orders = load_cached_corp_orders() if mode in ("corp", "hybrid") else {}
+
+    merged = {"buys": {}, "sells": {}, "count": 0, "total_escrow": 0.0}
+    seen_order_ids = set()
+
+    for source_label, payload in (("personal", char_orders), ("corp", corp_orders)):
+        if not isinstance(payload, dict):
+            continue
+        for side in ("buys", "sells"):
+            side_map = payload.get(side) or {}
+            for tid_str, entry in side_map.items():
+                entries = entry if isinstance(entry, list) else [entry]
+                for o in entries:
+                    oid = o.get("order_id")
+                    if oid is not None and oid in seen_order_ids:
+                        continue
+                    if oid is not None:
+                        seen_order_ids.add(oid)
+                    tagged = dict(o)
+                    tagged.setdefault("wallet_source", source_label)
+                    merged[side].setdefault(str(tid_str), []).append(tagged)
+                    merged["count"] += 1
+                    if side == "buys":
+                        merged["total_escrow"] += float(tagged.get("escrow") or 0.0)
+
+    return merged

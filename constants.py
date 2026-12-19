@@ -80,3 +80,24 @@ DEFAULT_MIN_SCALE_FACTOR = 1.0
 DEFAULT_MAX_SCALE_FACTOR = 2.5
 DEFAULT_ACTIVE_VERSION = "v2"
 AUTOPILOT_BRANCH = "ai-autopilot"
+
+# --- Corp orders ---
+WALLET_MODE = os.getenv("EVE_WALLET_MODE", "hybrid")  # "personal" | "hybrid" | "corp"
+CORP_WALLET_DIVISION = int(os.getenv("EVE_CORP_WALLET_DIVISION", "1"))
+
+CORP_ORDERS_CACHE_FILE = "ledgers/corp_orders.json"
+CORP_ASSETS_CACHE_FILE = "ledgers/corp_assets.json"
+CORP_WALLET_CACHE_FILE = "data/corp_wallet_cache.json"
+CORP_WALLET_TX_CACHE_FILE = "data/corp_wallet_transactions_cache.json"
+
+SCOPES = " ".join([
+    "esi-markets.read_character_orders.v1",
+    "esi-wallet.read_character_wallet.v1",
+    "esi-assets.read_assets.v1",
+    "esi-markets.structure_markets.v1",
+    "esi-universe.read_structures.v1",
+    # Corp migration scopes:
+    "esi-markets.read_corporation_orders.v1",
+    "esi-wallet.read_corporation_wallets.v1",
+    "esi-assets.read_corporation_assets.v1",
+])

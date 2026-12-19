@@ -7,7 +7,7 @@ from services.sde import (
     get_latest_ledger_targets,
     open_analytics_connection,
 )
-from services.analytics_db import record_ledger_history_snapshot
+from services.analytics_db import publish_readonly_snapshot, record_ledger_history_snapshot
 
 def test_resolve_dynamic_budget_explicit_auto_and_fallback(monkeypatch):
     script_path = Path(__file__).resolve().parent.parent / "scripts" / "generate_ledgers.py"
@@ -164,6 +164,7 @@ def test_ledger_history_snapshot_persists_to_analytics_db():
 
     try:
         record_ledger_history_snapshot(df, desk_type="hold")
+        publish_readonly_snapshot()
         latest = get_latest_ledger_targets([test_tid])
         assert test_tid in latest
         assert latest[test_tid]["desk"] == "HOLD"

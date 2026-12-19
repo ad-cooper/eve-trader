@@ -159,8 +159,11 @@ def test_update_ledger_market_prices_uses_bulk_asks_and_targeted_esi(monkeypatch
     )
     monkeypatch.setattr(
         mkt_mod,
-        "load_cached_orders",
-        lambda: {"buys": {"10": {"price": 90.0}}, "sells": {"20": {"price": 110.0}}},
+        "load_merged_orders",
+        lambda mode="hybrid": {
+            "buys": {"10": [{"price": 90.0}]},
+            "sells": {"20": [{"price": 110.0}]},
+        },
     )
     monkeypatch.setattr(mkt_mod, "fetch_station_asks_bulk", lambda session, station_id, tids: {10: 100.0, 20: 112.0, 30: 50.0})
 
@@ -170,7 +173,9 @@ def test_update_ledger_market_prices_uses_bulk_asks_and_targeted_esi(monkeypatch
         return tid, 91.0, 99.5
 
     monkeypatch.setattr(mkt_mod, "fetch_station_book_top", fake_jita_book)
-
+    monkeypatch.setattr(mkt_mod, "WALLET_MODE", "hybrid")
+    monkeypatch.setattr(mkt_mod, "load_market_prices_cache", lambda: {})
+    
     result = mkt_mod.update_ledger_market_prices()
     # Only type_id 10 (the active buy order) should hit ESI; 20 & 30 are satisfied by bulk Fuzzwork asks
     assert esi_polled == [10]
@@ -257,10 +262,10 @@ def test_order_actions_bumps_and_cancels(monkeypatch):
 
     monkeypatch.setattr(
         oa,
-        "load_cached_orders",
-        lambda: {
-            "buys": {"1001": {"price": 90_000_000.0, "volume_remain": 2, "escrow": 180_000_000.0}, "1002": {"price": 99_000_000.0, "volume_remain": 3, "escrow": 297_000_000.0}},
-            "sells": {"1003": {"price": 115_000_000.0, "volume_remain": 4}},
+        "load_merged_orders",
+        lambda mode="hybrid": {
+            "buys": {"1001": [{"price": 90_000_000.0, "volume_remain": 2, "escrow": 180_000_000.0}], "1002": [{"price": 99_000_000.0, "volume_remain": 3, "escrow": 297_000_000.0}]},
+            "sells": {"1003": [{"price": 115_000_000.0, "volume_remain": 4}]},
         },
     )
     monkeypatch.setattr(
@@ -401,15 +406,15 @@ def test_partial_stub_low_margin_cancels_remaining_buy(monkeypatch):
 
     monkeypatch.setattr(
         oa,
-        "load_cached_orders",
-        lambda: {
+        "load_merged_orders",
+        lambda mode="hybrid": {
             "buys": {
-                "4001": {
+                "4001": [{
                     "price": 10_150_000.0,
                     "volume_remain": 1,
                     "volume_total": 9,
                     "escrow": 10_150_000.0,
-                }
+                }]
             },
             "sells": {},
         },
