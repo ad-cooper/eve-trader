@@ -1,6 +1,7 @@
 import sys
 import subprocess
 from datetime import datetime, timezone
+from services.analytics_db import publish_readonly_snapshot
 from services.market import update_ledger_market_prices
 from services.accounting import calculate_performance
 from services.esi import fetch_character_orders
@@ -27,6 +28,7 @@ def run_daily_ledger_rebuild(include_imports: bool = True) -> tuple[bool, str | 
                 scan_import_opportunities()
             except Exception as imp_err:
                 print(f"[!] Daily import scan warning: {imp_err}")
+        publish_readonly_snapshot()
         return True, datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
     except Exception as e:
         print(f"[!] Daily ledger rebuild failed: {e}")
