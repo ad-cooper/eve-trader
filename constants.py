@@ -8,6 +8,7 @@ OUTPUT_DIR = "ledgers"
 PROPOSALS_DIR = "ledgers/ai_proposals"
 
 DUCKDB_PATH = "data/eve_analytics.duckdb"
+DUCKDB_READONLY_PATH = "data/eve_analytics_ro.duckdb"
 SQLITE_PATH = "data/latest-sqlite.db"
 JEVEASSETS_CSV_PATH = "data/jeveassets_transactions.csv"
 BLACKLIST_FILE = "data/temporary_blacklist.json"

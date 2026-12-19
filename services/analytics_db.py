@@ -1,31 +1,84 @@
 import datetime
+import os
+import shutil
+import threading
+from contextlib import contextmanager
+from pathlib import Path
+
 import duckdb
 import pandas as pd
-import threading
 
-from contextlib import contextmanager
-from constants import DUCKDB_PATH, SQLITE_PATH
+from constants import DUCKDB_PATH, DUCKDB_READONLY_PATH, SQLITE_PATH
 
 _DB_LOCK = threading.RLock()
+
+
+def _resolve_db_path(read_only: bool, db_path: str | Path | None) -> Path:
+    if db_path is not None:
+        return Path(db_path)
+
+    if read_only:
+        ro_path = Path(DUCKDB_READONLY_PATH)
+        # Fallback to primary DB before the first snapshot is published
+        if ro_path.exists():
+            return ro_path
+
+    return Path(DUCKDB_PATH)
+
 
 @contextmanager
 def open_analytics_connection(
     read_only: bool = False,
     attach_sde: bool = True,
-    db_path: str = DUCKDB_PATH,
-    sde_path: str = SQLITE_PATH,
+    db_path: str | Path | None = None,
+    sde_path: str | Path | None = None,
 ):
-    # Keep read_only consistent (e.g. False for single-service DB) and serialize
-    # access within the process so concurrent threads don't collide on the file.
+    resolved_db = _resolve_db_path(read_only=read_only, db_path=db_path)
+    resolved_sde = Path(SQLITE_PATH) if sde_path is None else Path(sde_path)
+
+    # _DB_LOCK only serializes threads inside the same process.
     with _DB_LOCK:
-        con = duckdb.connect(str(db_path), read_only=read_only)
+        con = duckdb.connect(str(resolved_db), read_only=read_only)
         try:
-            if attach_sde and sde_path:
-                con.execute(f"ATTACH '{sde_path}' AS sde (TYPE SQLITE);")
+            if attach_sde and resolved_sde:
+                con.execute(f"ATTACH '{resolved_sde}' AS sde (TYPE SQLITE);")
             yield con
         finally:
             con.close()
 
+
+def publish_readonly_snapshot(
+    src_db: str | Path | None = None,
+    ro_db: str | Path | None = None,
+) -> None:
+    src_path = Path(DUCKDB_PATH) if src_db is None else Path(src_db)
+    ro_path = Path(DUCKDB_READONLY_PATH) if ro_db is None else Path(ro_db)
+    ro_path.parent.mkdir(parents=True, exist_ok=True)
+
+    tmp_db = ro_path.parent / f".{ro_path.name}.{os.getpid()}.tmp"
+    src_wal = Path(f"{src_path}.wal")
+    ro_wal = Path(f"{ro_path}.wal")
+    wal_tmp = Path(f"{tmp_db}.wal")
+
+    # Flush WAL before copying, and close this connection before replacing files.
+    with duckdb.connect(str(src_path), read_only=False) as con:
+        con.execute("CHECKPOINT;")
+
+    for p in (tmp_db, wal_tmp):
+        if p.exists():
+            p.unlink()
+
+    shutil.copy2(src_path, tmp_db)
+    if src_wal.exists():
+        shutil.copy2(src_wal, wal_tmp)
+
+    os.replace(tmp_db, ro_path)
+    if wal_tmp.exists():
+        os.replace(wal_tmp, ro_wal)
+    elif ro_wal.exists():
+        # Avoid leaving a stale WAL alongside a freshly checkpointed snapshot
+        ro_wal.unlink()
+        
 def query_analytics_df(
     sql: str,
     params: list | tuple | None = None,
