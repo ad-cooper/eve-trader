@@ -88,12 +88,6 @@ def _inject_orphaned_sells(eg: list, tac: list, hld: list, sells: dict, market_p
         live_ask = p_info.get("lowest_ask")
 
         item_name = _ORPHAN_NAME_CACHE.get(tid_int, f"Type {tid_int}")
-        is_seasonal = any(
-            k in item_name.lower()
-            for k in ("tetrimon", "chemal tech", "keypass", "cipher", "shortcut", "gauntlet")
-        )
-        if is_seasonal:
-            continue
 
         target_sell = round(float(last_sell), 2) if last_sell > 0 else round(my_p, 2)
         prox_pct = (
@@ -487,12 +481,6 @@ def _inject_orphaned_buys(eg: list, tac: list, hld: list, buys: dict, market_pri
         escrow = float(b.get("escrow", my_p * qty))
 
         item_name = name_map.get(tid_int, f"Type {tid_int}")
-        is_seasonal = any(
-            k in item_name.lower()
-            for k in ("tetrimon", "chemal tech", "keypass", "cipher", "shortcut", "gauntlet")
-        )
-        if is_seasonal:
-            continue
 
         eff_sell = _resolve_orphan_eff_sell(last_sell, live_ask)
 
