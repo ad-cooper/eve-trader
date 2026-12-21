@@ -8,7 +8,6 @@ from services.esi import (
 from services.accounting import load_performance
 from services.sso import load_sso_tokens
 from services.storage import (
-    load_cached_orders,
     load_merged_orders,
     load_sniper_deals,
 )

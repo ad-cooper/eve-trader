@@ -608,7 +608,7 @@ def get_annotated_desks(
         return _DESK_ANNOTATION_CACHE
 
     ledgers = load_all_desk_ledgers()
-    my_orders = orders if orders is not None else (load_cached_orders() or {})
+    my_orders = orders if orders is not None else (load_merged_orders(WALLET_MODE) or {})
     prices = market_prices if market_prices is not None else (load_market_prices_cache() or {})
 
     buys = my_orders.get("buys", {})

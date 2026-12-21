@@ -1,6 +1,6 @@
 from concurrent.futures import ThreadPoolExecutor
 from services.desk import Desk
-from services.order_advisor import get_annotated_desks
+from services.v2_order_advisor import get_annotated_desks
 from services.esi import fetch_station_book_top
 from services.accounting import (
     BUY_SCC_SURCHARGE,
