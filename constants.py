@@ -83,7 +83,7 @@ AUTOPILOT_BRANCH = "ai-autopilot"
 
 # --- Corp orders ---
 WALLET_MODE = os.getenv("EVE_WALLET_MODE", "hybrid")  # "personal" | "hybrid" | "corp"
-CORP_WALLET_DIVISION = int(os.getenv("EVE_CORP_WALLET_DIVISION", "1"))
+CORP_WALLET_DIVISION = int(os.getenv("EVE_CORP_WALLET_DIVISION", "3"))
 
 CORP_ORDERS_CACHE_FILE = "ledgers/corp_orders.json"
 CORP_ASSETS_CACHE_FILE = "ledgers/corp_assets.json"
