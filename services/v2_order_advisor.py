@@ -763,7 +763,7 @@ def _evaluate_sell_order_action(
             return "NONE", None
         action_code = "BUMP_SELL"
         reason = (
-            f"UNDERCUT ORPHAN SELL (+{new_margin:.1f}%)"
+            f"UNDERCUT ORPHAN SELL ({new_margin:+.1f}%)"
             if ref_cost > 0
             else "UNDERCUT ORPHAN SELL"
         )

@@ -46,8 +46,8 @@ async def refresh_market_prices(bg: BackgroundTasks):
 
 @router.get("/orders/actions")
 def api_order_actions(desk: str = "all", refresh: bool = False):
-    from workflows.order_actions import get_order_actions
-    return get_order_actions(desk=desk, refresh_live=refresh)
+    from services.v2_order_advisor import v2_get_order_actions
+    return v2_get_order_actions(desk=desk, refresh_live=refresh)
 
 
 @router.get("/orders/missing-buys")

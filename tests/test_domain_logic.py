@@ -352,7 +352,9 @@ def test_missing_buys_never_overpays_stale_csv_target_buy(monkeypatch):
     eg_max = round_down_eve(calc_max_profitable_buy(100_000_000.0, Desk.get_desk_profile("evergreen").live_min_margin))
     near_top_buy = round_up_eve(eg_max * 1.015)
 
-    monkeypatch.setattr(bo, "get_annotated_desks", lambda: (unplaced_rows, [], []))
+    monkeypatch.setattr(bo, "load_merged_orders", lambda mode="hybrid": {})
+    monkeypatch.setattr(bo, "load_market_prices_cache", lambda: {})
+    monkeypatch.setattr(bo, "get_annotated_desks", lambda orders, prices=None: (unplaced_rows, [], []))
     monkeypatch.setattr(
         bo,
         "fetch_station_book_top",
@@ -486,7 +488,9 @@ def test_missing_buys_filters_low_capital_and_low_profit_dust_orders(monkeypatch
         5003: (5003, 146_200_000.0, 176_000_000.0),
     }
 
-    monkeypatch.setattr(bo, "get_annotated_desks", lambda: (unplaced_rows[:1], unplaced_rows[1:], []))
+    monkeypatch.setattr(bo, "load_merged_orders", lambda mode="hybrid": {})
+    monkeypatch.setattr(bo, "load_market_prices_cache", lambda: {})
+    monkeypatch.setattr(bo, "get_annotated_desks", lambda orders, prices=None: (unplaced_rows, [], []))
     monkeypatch.setattr(bo, "fetch_station_book_top", lambda tid: books[tid])
 
     res = bo.audit_missing_buys(desk="all")
@@ -524,7 +528,9 @@ def test_missing_buys_uses_hold_recovery_target_and_skips_buried_margin_caps(mon
         6002: (6002, 145_100_000.0, 150_600_000.0),
     }
 
-    monkeypatch.setattr(bo, "get_annotated_desks", lambda: (unplaced_rows[1:], [], unplaced_rows[:1]))
+    monkeypatch.setattr(bo, "load_merged_orders", lambda mode="hybrid": {})
+    monkeypatch.setattr(bo, "load_market_prices_cache", lambda: {})
+    monkeypatch.setattr(bo, "get_annotated_desks", lambda orders, prices=None: (unplaced_rows, [], []))
     monkeypatch.setattr(bo, "fetch_station_book_top", lambda tid: books[tid])
 
     res = bo.audit_missing_buys(desk="all")

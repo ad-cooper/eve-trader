@@ -1,5 +1,7 @@
 from concurrent.futures import ThreadPoolExecutor
+from constants import WALLET_MODE
 from services.desk import Desk
+from services.storage import load_merged_orders, load_market_prices_cache
 from services.v2_order_advisor import get_annotated_desks
 from services.esi import fetch_station_book_top
 from services.accounting import (
@@ -18,7 +20,9 @@ def audit_missing_buys(desk: str = "all") -> dict:
     Audits UNPLACED orders for `desk` against live Jita 4-4 ESI order books using
     each item's DeskProfile margin floor, EVE tick rounding, and order-slot worthiness guards.
     """
-    eg, tac, hld = get_annotated_desks()
+    orders = load_merged_orders(WALLET_MODE) or {}
+    market_prices = load_market_prices_cache() or {}
+    eg, tac, hld = get_annotated_desks(orders, market_prices)
     desk_map = {
         "evergreen": eg,
         "tactical": tac,

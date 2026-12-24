@@ -91,7 +91,9 @@ export function SellAdvisorTab() {
         <div class=${isProfit ? 'bg-emerald-950/20 border border-emerald-800/40 rounded-lg p-4' : 'bg-rose-950/20 border border-rose-800/40 rounded-lg p-4'}>
           <div class="text-xs text-emerald-400 uppercase">Net Est. Profit / Loss</div>
           <div class=${`text-xl font-bold mt-1 ${isProfit ? 'text-emerald-300' : 'text-rose-300'}`}>${data ? fmtISK(data.total_profit) : '--'}</div>
-          <div class=${`text-[11px] mt-0.5 ${isProfit ? 'text-emerald-400/80' : 'text-rose-400/80'}`}>${fmtISK(blendedMargin)}% net return</div>
+          <div class=${`text-[11px] mt-0.5 ${isProfit ? 'text-emerald-400/80' : 'text-rose-400/80'}`}>
+              ${blendedMargin !== null ? `${Number(blendedMargin) >= 0 ? '+' : ''}${blendedMargin}%` : '--'} net return
+            </div>
         </div>
         <div class="bg-indigo-950/20 border border-indigo-800/40 rounded-lg p-4">
           <div class="text-xs text-indigo-400 uppercase">Ready to Liquidate</div>

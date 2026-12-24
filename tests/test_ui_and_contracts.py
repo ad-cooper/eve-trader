@@ -25,7 +25,6 @@ def test_all_services_import_cleanly():
         "workflows.daily_pipeline",
         "workflows.scheduler",
         "workflows.dashboard",
-        "workflows.order_actions",
         "workflows.buy_orders",
         "workflows.sell_advisor",
         "workflows.imports",

@@ -13,7 +13,7 @@ from services.storage import (
 )
 from services.v2_order_advisor import get_annotated_desks
 from workflows.scheduler import STATE, get_last_ledger_run_time, get_last_sniper_run_time
-from workflows.order_actions import get_order_actions
+from services.v2_order_advisor import v2_get_order_actions
 
 def _desk_summary(desk_rows: list[dict]) -> dict:
     cap = sum(r.get("capital", 0) for r in desk_rows)
@@ -48,7 +48,7 @@ def build_dashboard_state() -> dict:
     wallet_balance = fetch_active_wallet_balance(mode=WALLET_MODE)
     active_escrow = orders.get("total_escrow", 0.0)
 
-    actions_summary = get_order_actions(desk="all", refresh_live=False)
+    actions_summary = v2_get_order_actions(desk="all", refresh_live=False)
 
     return {
         "status": {**STATE, "last_ledger_run": get_last_ledger_run_time()},

@@ -78,15 +78,3 @@ def _install_common_mocks(monkeypatch, oa):
         monkeypatch.setattr(mod, "resolve_type_ids", lambda tids: {int(t): f"Type {t}" for t in tids}, raising=False)
         monkeypatch.setattr(mod, "get_cost_basis_map", lambda tids, _: cost_basis, raising=False)
         monkeypatch.setattr(mod, "get_hold_desk_params", lambda tids, nm, hm: {}, raising=False)
-
-@pytest.mark.skip(reason="Disabled after v2 migration")
-@pytest.mark.parametrize("desk", ["all", "evergreen", "tactical", "hold"])
-def test_get_order_actions_v1_and_v2_match_identically(monkeypatch, desk):
-    import workflows.order_actions as oa
-
-    _install_common_mocks(monkeypatch, oa)
-
-    v1_res = oa.get_order_actions(desk=desk, refresh_live=False, version="v1")
-    v2_res = oa.get_order_actions(desk=desk, refresh_live=False, version="v2")
-
-    assert v2_res == v1_res

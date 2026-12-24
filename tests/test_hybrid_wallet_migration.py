@@ -102,6 +102,7 @@ def test_fetch_corp_orders_filters_division_and_groups_lists(tmp_path, monkeypat
 
 
 def test_advisor_handles_list_orders_and_tags_wallet_source(monkeypatch):
+    import services.storage as storage_mod
     merged_orders = {
         "buys": {
             "587": [
@@ -117,41 +118,59 @@ def test_advisor_handles_list_orders_and_tags_wallet_source(monkeypatch):
         "count": 3,
         "total_escrow": 925.0,
     }
-
+    monkeypatch.setattr(v2_order_advisor, "load_merged_orders", lambda mode="hybrid": merged_orders)
+    monkeypatch.setattr(storage_mod, "load_merged_orders", lambda mode="hybrid": merged_orders)
     monkeypatch.setattr(constants, "WALLET_MODE", "hybrid")
     monkeypatch.setattr(v2_order_advisor, "_invalidate_desk_annotation_cache", lambda: None)
     monkeypatch.setattr(v2_order_advisor, "get_annotated_desks", lambda orders, prices=None: (
-        [
-            {
-                "type_id": 587,
-                "name": "Rifter",
-                "desk_type": "evergreen",
-                "char_status": "BUY_ACTIVE",
-                "action_code": "BUMP_VIABLE",
-                "action_text": "BUMP VIABLE",
-                "target_sell": 150.0,
-                "my_price": 95.0,
-                "my_qty": 5,
-                "qty": 5,
-                "escrow": 925.0,
-            },
-            {
-                "type_id": 99999,
-                "name": "Orphan Hull",
-                "desk_type": "evergreen",
-                "char_status": "SELL_ACTIVE",
-                "action_code": "SELL_ACTIVE",
-                "target_sell": 200.0,
-                "target_buy": 100.0,
-                "my_price": 200.0,
-                "my_qty": 3,
-                "qty": 3,
-                "is_orphan_sell": True,
-            },
-        ],
-        [],
-        [],
-    ))
+            [
+                {
+                    "type_id": 587,
+                    "order_id": 10,
+                    "wallet_source": "personal",
+                    "name": "Rifter",
+                    "desk_type": "evergreen",
+                    "char_status": "BUY_ACTIVE",
+                    "action_code": "BUMP_VIABLE",
+                    "action_text": "BUMP VIABLE",
+                    "target_sell": 150.0,
+                    "my_price": 90.0,
+                    "my_qty": 5,
+                    "qty": 5,
+                    "escrow": 450.0,
+                },
+                {
+                    "type_id": 587,
+                    "order_id": 11,
+                    "wallet_source": "corp",
+                    "name": "Rifter",
+                    "desk_type": "evergreen",
+                    "char_status": "BUY_ACTIVE",
+                    "action_code": "BUMP_VIABLE",
+                    "action_text": "BUMP VIABLE",
+                    "target_sell": 150.0,
+                    "my_price": 95.0,
+                    "my_qty": 5,
+                    "qty": 5,
+                    "escrow": 475.0,
+                },
+                {
+                    "type_id": 99999,
+                    "name": "Orphan Hull",
+                    "desk_type": "evergreen",
+                    "char_status": "SELL_ACTIVE",
+                    "action_code": "SELL_ACTIVE",
+                    "target_sell": 200.0,
+                    "target_buy": 100.0,
+                    "my_price": 200.0,
+                    "my_qty": 3,
+                    "qty": 3,
+                    "is_orphan_sell": True,
+                },
+            ],
+            [],
+            [],
+        ))
     monkeypatch.setattr(v2_order_advisor, "_get_hangar_buy_cancel_reasons", lambda *args, **kwargs: {})
     monkeypatch.setattr(v2_order_advisor, "get_cost_basis_map", lambda *args, **kwargs: {99999: {"unit_cost": 100.0}})
     monkeypatch.setattr(v2_order_advisor, "load_market_prices_cache", lambda: {
@@ -196,7 +215,7 @@ def test_dashboard_state_uses_merged_orders_and_active_wallet(monkeypatch):
     monkeypatch.setattr(dashboard, "get_annotated_desks", lambda orders: ([], [], []))
     monkeypatch.setattr(dashboard, "load_sso_tokens", lambda: {"character_name": "Hippie Father", "character_id": 123})
     monkeypatch.setattr(dashboard, "fetch_active_wallet_balance", lambda mode="hybrid": 5.0e9)
-    monkeypatch.setattr(dashboard, "get_order_actions", lambda desk="all", refresh_live=False: {
+    monkeypatch.setattr(dashboard, "v2_get_order_actions", lambda desk="all", refresh_live=False: {
         "bump_count": 1,
         "cancel_count": 0,
         "total_actions": 1,
@@ -210,3 +229,73 @@ def test_dashboard_state_uses_merged_orders_and_active_wallet(monkeypatch):
     assert state["character"]["orders_count"] == 7
     assert state["character"]["total_escrow"] == pytest.approx(1.25e9)
     assert state["metrics"]["liquid_reserve"] == pytest.approx(5.0e9)
+
+def test_audit_missing_buys_excludes_corp_active_buy_orders(monkeypatch):
+    from workflows import buy_orders
+
+    merged_orders = {
+        "buys": {
+            "53299": [
+                {
+                    "order_id": 7497817452,
+                    "price": 289_700_000.0,
+                    "volume_remain": 4,
+                    "volume_total": 4,
+                    "escrow": 1_158_800_000.0,
+                    "wallet_source": "corp",
+                    "division": 3,
+                }
+            ]
+        },
+        "sells": {},
+        "count": 1,
+        "total_escrow": 1_158_800_000.0,
+    }
+    market_prices = {
+        "53299": {"top_buy": 289_700_000.0, "lowest_ask": 474_300_000.0},
+        "587": {"top_buy": 140_000_000.0, "lowest_ask": 180_000_000.0},
+    }
+
+    captured = {}
+
+    def fake_get_annotated_desks(orders, prices=None):
+        captured["orders"] = orders
+        captured["prices"] = prices
+        tac = [
+            {
+                "type_id": 53299,
+                "name": "Zirnitra Blueprint Data Vault",
+                "desk_type": "tactical",
+                "char_status": "BUY_ACTIVE",
+                "qty": 4,
+                "target_buy": 292_000_000.0,
+                "target_sell": 408_700_000.0,
+            },
+            {
+                "type_id": 587,
+                "name": "Rifter",
+                "desk_type": "tactical",
+                "char_status": "UNPLACED",
+                "qty": 5,
+                "target_buy": 140_000_000.0,
+                "target_sell": 180_000_000.0,
+            },
+        ]
+        return [], tac, []
+
+    monkeypatch.setattr(buy_orders, "WALLET_MODE", "hybrid")
+    monkeypatch.setattr(buy_orders, "load_merged_orders", lambda mode="hybrid": merged_orders)
+    monkeypatch.setattr(buy_orders, "load_market_prices_cache", lambda: market_prices)
+    monkeypatch.setattr(buy_orders, "get_annotated_desks", fake_get_annotated_desks)
+    monkeypatch.setattr(
+        buy_orders,
+        "fetch_station_book_top",
+        lambda tid: (tid, 140_000_000.0, 180_000_000.0) if tid == 587 else (tid, 289_700_000.0, 474_300_000.0),
+    )
+    
+    res = buy_orders.audit_missing_buys(desk="tactical")
+
+    assert captured["orders"] == merged_orders
+    assert captured["prices"] == market_prices
+    assert [it["type_id"] for it in res["items"]] == [587]
+    assert "Zirnitra Blueprint Data Vault" not in res["multibuy_text"]
