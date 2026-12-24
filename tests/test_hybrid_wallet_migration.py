@@ -292,10 +292,75 @@ def test_audit_missing_buys_excludes_corp_active_buy_orders(monkeypatch):
         "fetch_station_book_top",
         lambda tid: (tid, 140_000_000.0, 180_000_000.0) if tid == 587 else (tid, 289_700_000.0, 474_300_000.0),
     )
-    
+
     res = buy_orders.audit_missing_buys(desk="tactical")
 
     assert captured["orders"] == merged_orders
     assert captured["prices"] == market_prices
     assert [it["type_id"] for it in res["items"]] == [587]
     assert "Zirnitra Blueprint Data Vault" not in res["multibuy_text"]
+
+def test_fifo_matches_across_personal_and_corp_buy_orders(tmp_path, monkeypatch):
+    """
+    Verifies FIFO consumes personal buys before later corp buys across chronological
+    sells, and that remaining unconsumed FIFO cost basis reflects the corp lots.
+    """
+    from services import accounting, market
+
+    perf_file = tmp_path / "perf.json"
+    monkeypatch.setattr(accounting, "PERF_CACHE_FILE", str(perf_file))
+    monkeypatch.setattr(accounting, "resolve_type_ids", lambda tids: {36912: "Antipharmakon Aeolis"})
+
+    # Timeline for type_id 36912:
+    # 1. Personal buy: 2 @ 20.0M (40.0M)
+    # 2. Corp buy:     4 @  6.732M (26.928M)
+    # 3. Sell:         3 @  8.5M  -> FIFO consumes all 2 personal @ 20.0M + 1 corp @ 6.732M
+    # Remaining FIFO inventory: 3 corp units @ 6.732M each
+    merged_txs = [
+        {
+            "date": "2026-12-20T10:00:00Z",
+            "type_id": 36912,
+            "is_buy": True,
+            "quantity": 2,
+            "unit_price": 20_000_000.0,
+            "wallet_source": "personal",
+        },
+        {
+            "date": "2026-12-23T19:23:00Z",
+            "type_id": 36912,
+            "is_buy": True,
+            "quantity": 4,
+            "unit_price": 6_732_000.0,
+            "wallet_source": "corp",
+        },
+        {
+            "date": "2026-12-24T08:00:00Z",
+            "type_id": 36912,
+            "is_buy": False,
+            "quantity": 3,
+            "unit_price": 8_500_000.0,
+            "wallet_source": "personal",
+        },
+    ]
+
+    import services.esi as esi_mod
+
+    monkeypatch.setattr(esi_mod, "fetch_active_wallet_transactions", lambda mode="hybrid": merged_txs)
+    perf = accounting.calculate_performance()
+    assert perf is not None
+    assert perf["kpis"]["trade_income_30d"] == pytest.approx(3 * 8_500_000.0)
+    assert perf["kpis"]["trade_purchases_30d"] == pytest.approx(40_000_000.0 + 26_928_000.0)
+
+    # Remaining FIFO buy-lot average in market.py should reflect only the 3 corp units left
+    monkeypatch.setattr(market, "WALLET_MODE", "hybrid")
+    monkeypatch.setattr(market, "fetch_active_wallet_transactions", lambda mode="hybrid": merged_txs)
+
+    remaining = market._query_remaining_fifo_buys([36912])
+    assert 36912 in remaining
+    assert remaining[36912] == pytest.approx(6_732_000.0)
+
+    cost_map = market.get_cost_basis_map([36912], {})
+    assert cost_map[36912]["source"] == "FIFO_WALLET"
+    assert cost_map[36912]["unit_cost"] == pytest.approx(6_732_000.0)
+
+    

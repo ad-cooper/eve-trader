@@ -18,6 +18,7 @@ from services.esi import (
     create_esi_session as create_session,
     fetch_station_book_top,
     fetch_wallet_transactions,
+    fetch_active_wallet_transactions
 )
 from services.sde import resolve_type_ids
 from services.analytics_db import (
@@ -136,32 +137,31 @@ def update_ledger_market_prices():
     return prices
 
 def _query_wallet_buys(type_ids: list[int]) -> dict[int, list[dict]]:
-    """Groups live ESI wallet buy transactions by type_id for cost-basis and hold-duration lookups."""
-    target_set = set(type_ids)
+    """Groups active ESI wallet buy transactions by type_id for cost-basis and hold-duration lookups."""
+    target_set = {int(t) for t in type_ids if t is not None}
+    if not target_set:
+        return {}
     buys_by_type: dict[int, list[dict]] = defaultdict(list)
     try:
-        for tx in fetch_wallet_transactions() or []:
+        for tx in fetch_active_wallet_transactions(mode=WALLET_MODE) or []:
             if not tx.get("is_buy"):
                 continue
-            tid = tx.get("type_id")
+            try:
+                tid = int(tx.get("type_id"))
+            except (TypeError, ValueError):
+                continue
             if tid not in target_set:
                 continue
-            dt_obj = None
-            raw_d = tx.get("date")
-            if raw_d:
-                try:
-                    dt_obj = datetime.fromisoformat(str(raw_d).replace("Z", "+00:00"))
-                except Exception:
-                    pass
+            dt_obj = _parse_utc_dt(tx.get("date"))
             buys_by_type[tid].append({
                 "qty": int(tx.get("quantity", 1)),
                 "price": float(tx.get("unit_price", 0.0)),
                 "date": dt_obj,
+                "wallet_source": tx.get("wallet_source", "personal"),
             })
     except Exception:
         pass
     return buys_by_type
-
 
 def _query_historical_buys_db(type_ids: list[int], name_map: dict[int, str] | None = None) -> dict[int, dict]:
     """Queries DuckDB historical_wallet_buys for weighted average cost and earliest acquisition date."""
@@ -190,7 +190,7 @@ def _query_remaining_fifo_buys(target_tids: list[int]) -> dict[int, float]:
     if not target_set:
         return {}
 
-    transactions = fetch_wallet_transactions() or []
+    transactions = fetch_active_wallet_transactions(mode=WALLET_MODE) or []
     if not transactions:
         return {}
 
