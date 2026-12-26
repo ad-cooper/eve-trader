@@ -7,7 +7,12 @@ import traceback
 from datetime import datetime, timezone
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 
-from services.esi import fetch_character_orders
+from constants import CORP_WALLET_DIVISION, WALLET_MODE
+from services.esi import (
+    fetch_character_orders,
+    fetch_corp_orders,
+    fetch_corp_wallet_balance,
+)
 from services.accounting import calculate_performance
 from services.market import update_ledger_market_prices
 from workflows.daily_pipeline import run_daily_ledger_rebuild
@@ -22,6 +27,22 @@ STATE = {
     "last_ledger_run": None,
 }
 
+def poll_active_orders(force_refresh: bool = False, max_age_seconds: int = 240) -> None:
+    if WALLET_MODE in ("personal", "hybrid"):
+        try:
+            fetch_character_orders(force_refresh=force_refresh, max_age_seconds=max_age_seconds)
+        except Exception as e:
+            print(f"[!] Character orders poll error: {e}")
+
+    if WALLET_MODE in ("corp", "hybrid"):
+        try:
+            fetch_corp_orders(
+                division=CORP_WALLET_DIVISION,
+                force_refresh=force_refresh,
+                max_age_seconds=max_age_seconds,
+            )
+        except Exception as e:
+            print(f"[!] Corp orders poll error: {e}")
 
 def get_last_sniper_run_time() -> str | None:
     if STATE.get("last_sniper_run"):
@@ -104,9 +125,15 @@ def _initial_startup_warmup() -> None:
             fn()
         except Exception as e:
             print(f"[!] Startup warmup error in {fn.__name__}: {e}")
-
-
-
+    if WALLET_MODE in ("corp", "hybrid"):
+        for label, fn in (
+            ("fetch_corp_orders", lambda: fetch_corp_orders(division=CORP_WALLET_DIVISION)),
+            ("fetch_corp_wallet_balance", lambda: fetch_corp_wallet_balance(division=CORP_WALLET_DIVISION)),
+        ):
+            try:
+                fn()
+            except Exception as e:
+                print(f"[!] Startup warmup error in {label}: {e}")
 
 def run_weekly_retrospective_job() -> None:
     """Triggers the centralized autopilot retrospective pipeline in the background."""
@@ -145,7 +172,14 @@ def start_background_scheduler() -> None:
         return
     threading.Thread(target=_initial_startup_warmup, daemon=True).start()
     scheduler.add_job(run_ledger_job, trigger="cron", hour=11, minute=30, id="daily_ledgers")
-    scheduler.add_job(fetch_character_orders, trigger="interval", minutes=5, id="poll_orders")
+    scheduler.add_job(
+        poll_active_orders,
+        trigger="interval",
+        minutes=5,
+        id="poll_orders",
+        max_instances=1,
+        coalesce=True,
+    )
     scheduler.add_job(calculate_performance, trigger="interval", minutes=15, id="calc_perf")
     scheduler.add_job(update_ledger_market_prices, trigger="interval", minutes=3, id="poll_market_prices")
     scheduler.add_job(
