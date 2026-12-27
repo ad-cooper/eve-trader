@@ -705,13 +705,16 @@ def simulate_v3_on_enriched(
                 arch_ok = price_ok & (inelastic_hold | deep_mfg_hold)
 
             arch_df = df_enriched[arch_ok]
-            n_basic = int(arch_df.apply(lambda r: passes_desk_basic_checks(r, desk_name), axis=1).sum()) if debug_desks else 0
-            n_trend = int(arch_df.apply(lambda r: passes_desk_price_trend(r, desk_name), axis=1).sum()) if debug_desks else 0
-            n_range = int(arch_df.apply(lambda r: passes_desk_range_position(r, desk_name), axis=1).sum()) if debug_desks else 0
-            n_flow = int(arch_df.apply(lambda r: passes_desk_flow_pressure(r, desk_name), axis=1).sum()) if debug_desks else 0
-            n_liq = int(arch_df.apply(lambda r: passes_desk_liquidity_history(r, desk_name), axis=1).sum()) if debug_desks else 0
-            n_recent = int(arch_df.apply(lambda r: passes_desk_recent_flow(r, desk_name), axis=1).sum()) if debug_desks else 0
-            n_swing = int(arch_df.apply(lambda r: passes_desk_swing_and_spread(r, desk_name), axis=1).sum()) if debug_desks else 0
+            if debug_desks and not arch_df.empty:
+                n_basic = int(arch_df.apply(lambda r: passes_desk_basic_checks(r, desk_name), axis=1).sum())
+                n_trend = int(arch_df.apply(lambda r: passes_desk_price_trend(r, desk_name), axis=1).sum())
+                n_range = int(arch_df.apply(lambda r: passes_desk_range_position(r, desk_name), axis=1).sum())
+                n_flow = int(arch_df.apply(lambda r: passes_desk_flow_pressure(r, desk_name), axis=1).sum())
+                n_liq = int(arch_df.apply(lambda r: passes_desk_liquidity_history(r, desk_name), axis=1).sum())
+                n_recent = int(arch_df.apply(lambda r: passes_desk_recent_flow(r, desk_name), axis=1).sum())
+                n_swing = int(arch_df.apply(lambda r: passes_desk_swing_and_spread(r, desk_name), axis=1).sum())
+            else:
+                n_basic = n_trend = n_range = n_flow = n_liq = n_recent = n_swing = 0
 
             candidates = _v3_select_candidates(df_enriched, desk, scale_factor=scale_factor)
             if claimed_ids and "type_id" in candidates.columns:
@@ -1039,9 +1042,11 @@ def optimize_desks_loop_v3(
     max_trials_per_desk: int = 40,
     sequential_lock: bool = True,
     use_mtm: bool = False,
+    force_desk: str = "",
+    force_ratio: float = 1.0,
 ) -> dict[str, dict]:
     target_desks = desks or list(DESK_ORDER)
-    active_profiles = copy.deepcopy(DESK_PROFILES)
+    active_profiles = _apply_forced_desk_ratio(copy.deepcopy(DESK_PROFILES), force_desk, force_ratio)
     results: dict[str, dict] = {}
 
     for desk in target_desks:
@@ -1235,6 +1240,7 @@ def print_replay_report_v3(report: dict) -> None:
         )
 
 
+
 def _maybe_write_desk_config(results: dict[str, dict], config_path: str) -> None:
     with open(config_path, "r", encoding="utf-8") as f:
         src = f.read()
@@ -1248,6 +1254,24 @@ def _maybe_write_desk_config(results: dict[str, dict], config_path: str) -> None
             f.write(updated)
         print(f"[+] Updated {config_path} with optimized desk parameters.")
 
+def _apply_forced_desk_ratio(
+    profiles: dict[str, DeskProfile],
+    force_desk: str,
+    force_ratio: float,
+) -> dict[str, DeskProfile]:
+    if not force_desk:
+        return profiles
+    out = copy.deepcopy(profiles)
+    ratio = max(0.0, min(1.0, float(force_ratio)))
+    rem = max(0.0, 1.0 - ratio)
+    others = [d for d in DESK_ORDER if d != force_desk]
+    other_sum = sum(out[d].ratio for d in others) or 1.0
+    for d in DESK_ORDER:
+        if d == force_desk:
+            out[d] = dataclasses.replace(out[d], ratio=ratio)
+        else:
+            out[d] = dataclasses.replace(out[d], ratio=rem * (out[d].ratio / other_sum))
+    return out
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Point-in-time walk-forward replay & per-desk optimizer (v3).")
@@ -1262,8 +1286,27 @@ def main() -> None:
     parser.add_argument("--opt-out", type=str, default="", help="Optional JSON output path for optimization summary")
     parser.add_argument("--write-config", action="store_true", help="Patch winning params into services/desk_config.py")
     parser.add_argument("--use-mtm", action="store_true", help="Score optimizer trials on MTM PnL instead of realized PnL")
+    parser.add_argument(
+        "--force-desk",
+        type=str,
+        choices=["", *DESK_ORDER],
+        default="",
+        help="Diagnostic: force-size a single desk (e.g. hold) to probe coverage",
+    )
+    parser.add_argument(
+        "--force-desk-ratio",
+        type=float,
+        default=1.0,
+        help="Budget ratio assigned to --force-desk (default: 1.0)",
+    )
     args = parser.parse_args()
-
+    if args.write_config:
+        if args.force_desk:
+            print("[!] Skipping --write-config because --force-desk is active.")
+        else:
+            cfg_path = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "services", "desk_config.py"))
+            _maybe_write_desk_config(opt_results, cfg_path)
+    active_profiles = _apply_forced_desk_ratio(_resolve_profiles(), args.force_desk, args.force_desk_ratio)
     sde_meta_df = load_sde_item_metadata(SQLITE_PATH)
     con = duckdb.connect(DUCKDB_PATH, read_only=True)
     try:
@@ -1277,9 +1320,17 @@ def main() -> None:
             sqlite_path=SQLITE_PATH,
             duckdb_path=DUCKDB_PATH,
             debug_desks=not args.quiet_desks,
+            profile_overrides=active_profiles,
         )
         print_replay_report_v3(report)
-
+        trades_out = (
+                (os.path.splitext(args.opt_out)[0] + "_trades.csv")
+                if args.opt_out
+                else "ledgers/ai_proposals/v3_replay_trades.csv"
+            )
+        os.makedirs(os.path.dirname(trades_out) or ".", exist_ok=True)
+        report["trades"].to_csv(trades_out, index=False)
+        print(f"[+] Wrote replay trade log to {trades_out}")
         if args.optimize:
             snapshots = report["snapshots"]
             holdout_n = min(max(0, args.holdout_snapshots), max(0, len(snapshots) - 1))
@@ -1292,6 +1343,8 @@ def main() -> None:
                 max_trials_per_desk=args.opt_trials,
                 sequential_lock=True,
                 use_mtm=args.use_mtm,
+                force_desk=args.force_desk,
+                force_ratio=args.force_desk_ratio
             )
 
             opt_profiles = {d: res["profile"] for d, res in opt_results.items()}
