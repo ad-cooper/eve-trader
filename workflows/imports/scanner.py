@@ -1,11 +1,6 @@
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
 
-from services.exclusions import load_active_blacklist
-from services.exclusions import (
-    sql_excluded_market_groups_clause,
-    sql_non_expired_description_clause,
-)
 from services.esi import (
     create_esi_session as create_session,
     fetch_character_locations_stock,
@@ -16,7 +11,6 @@ from services.sso import (
     resolve_primary_character,
     resolve_role_character,
 )
-from services.exclusions import is_item_excluded
 from services.market import ensure_jita_asks, fetch_station_asks_bulk
 from services.sde import PACKAGED_SHIP_M3, resolve_sde_items
 from services.analytics_db import open_analytics_connection
@@ -140,7 +134,6 @@ def _get_jita_high_velocity_candidates(
     Selects high-velocity Jita player-consumed items clearing both ISK/day and units/day cutoffs,
     plus any extra_tids with proven local staging burn rates.
     """
-    bl_items, bl_groups, bl_meta = load_active_blacklist()
     with open_analytics_connection(read_only=True, attach_sde=True) as con:
         allowed_cats = ",".join(f"'{c}'" for c in ALLOWED_SDE_CATEGORIES)
         excl_metas = ",".join(str(m) for m in EXCLUDED_META_GROUPS)
@@ -152,8 +145,6 @@ def _get_jita_high_velocity_candidates(
             AND t.typeID NOT IN ({excl_tids})
             AND c.categoryName IN ({allowed_cats})
             AND COALESCE(mt.metaGroupID, 1) NOT IN ({excl_metas})
-            AND {sql_excluded_market_groups_clause("t.marketGroupID")}
-            AND {sql_non_expired_description_clause("t.description")}
         """
 
         rows = con.execute(f"""
@@ -212,8 +203,6 @@ def _get_jita_high_velocity_candidates(
     for tid, name, raw_vol, gid, gname, d_units, d_isk in rows:
         name_s = str(name)
         grp_s = str(gname)
-        if is_item_excluded(name_s, grp_s, bl_items, bl_groups, bl_meta):
-            continue
         m3 = PACKAGED_SHIP_M3.get(int(gid), float(raw_vol or 0.01))
         meta[int(tid)] = {
             "name": name_s,

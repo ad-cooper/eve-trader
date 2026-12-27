@@ -14,9 +14,8 @@ from services.esi import (
 from services.staging_diff import _detect_order_fill_events
 from services.strategy_versions import (
     compute_book_depth_stats,
-    v2_evaluate_order_action
 )
-
+from services.v2_order_advisor import v2_evaluate_order_action
 def test_eve_tick_and_rounding():
     assert eve_tick(141_000_000.0) == 100_000.0
     assert round_up_eve(141_050_000.0) == 141_100_000.0

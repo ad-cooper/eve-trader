@@ -9,12 +9,18 @@ Point-in-Time Walk-Forward Replay & Missed-Winner / Loss Auditor (v3)
    and exits.
 3. Surfaces both the biggest losing trades and the highest-profit missed
    opportunities, pinpointing the `v3` rule that blocked each missed winner.
+4. Optionally runs a per-desk parameter optimization loop anchored on the
+   current `DESK_PROFILES` values, with holdout validation and JSON/config export.
 """
 
 from __future__ import annotations
 
 import argparse
+import copy
+import dataclasses
 import datetime
+import itertools
+import json
 import os
 import sqlite3
 import sys
@@ -38,13 +44,11 @@ from services.desk import Desk
 from services.desk_config import (
     BUDGET_FILL_STOP_RATIO,
     DESK_PROFILES,
+    DeskProfile,
     UNIVERSE_QUERY_CONFIG,
+    _replace_desk_paths_in_source,
 )
-from services.exclusions import load_active_blacklist
-from services.market_universe import build_universe_exclusion_mask
 from services.strategy_versions import enrich_universe_fundamentals
-
-# Import your v3 functions from your v3 module (adjust module name if different)
 from services.v3_engine import (
     _v3_price_candidate,
     _v3_select_candidates,
@@ -60,7 +64,119 @@ from services.v3_engine import (
     passes_tactical_loss_guard,
 )
 
-DESK_RATIOS = {k: cfg.ratio for k, cfg in DESK_PROFILES.items()}
+Snapshot = tuple[str, pd.DataFrame, dict[int, list[dict]]]
+
+
+def _resolve_profiles(overrides: dict[str, DeskProfile] | None = None) -> dict[str, DeskProfile]:
+    profiles = copy.deepcopy(DESK_PROFILES)
+    if overrides:
+        for desk, cfg in overrides.items():
+            profiles[desk] = cfg
+    return profiles
+
+
+def score_desk_trades(df_desk_trades: pd.DataFrame, *, use_mtm: bool = False) -> dict:
+    if df_desk_trades.empty:
+        return {
+            "orders": 0,
+            "filled": 0,
+            "fill_rate": 0.0,
+            "deployed": 0.0,
+            "realized_pnl": 0.0,
+            "mtm_pnl": 0.0,
+            "roi_pct": 0.0,
+            "stop_rate": 0.0,
+            "score": float("-inf"),
+        }
+
+    filled = df_desk_trades[df_desk_trades["filled_qty"] > 0]
+    n_orders = len(df_desk_trades)
+    n_filled = len(filled)
+    deployed = float(filled["deployed_capital"].sum()) if n_filled else 0.0
+    realized = float(filled["realized_pnl"].sum()) if n_filled else 0.0
+    mtm = float(filled["mtm_pnl"].sum()) if n_filled else 0.0
+    stops = int((filled["status"] == "TIME_STOP").sum()) if n_filled else 0
+
+    pnl_metric = mtm if use_mtm else realized
+    roi_pct = (pnl_metric / deployed * 100.0) if deployed > 0 else 0.0
+    stop_rate = (stops / n_filled * 100.0) if n_filled else 0.0
+    fill_rate = (n_filled / n_orders * 100.0) if n_orders else 0.0
+
+    score = (pnl_metric / 1e9) + (roi_pct * 0.15) - (stop_rate * 0.05) + (min(fill_rate, 60.0) * 0.01)
+
+    return {
+        "orders": n_orders,
+        "filled": n_filled,
+        "fill_rate": round(fill_rate, 1),
+        "deployed": round(deployed, 2),
+        "realized_pnl": round(realized, 2),
+        "mtm_pnl": round(mtm, 2),
+        "roi_pct": round(roi_pct, 2),
+        "stop_rate": round(stop_rate, 1),
+        "score": round(score, 4),
+    }
+
+
+def build_desk_param_grid(
+    desk: str,
+    base_profiles: dict[str, DeskProfile] = DESK_PROFILES,
+) -> dict[str, list]:
+    """Builds a bounded search grid anchored on the desk's current profile values."""
+    cfg = base_profiles[desk]
+    p = cfg.pricing
+
+    def _around_float(val: float, mults: tuple[float, ...], low: float, high: float) -> list[float]:
+        vals = {round(max(low, min(high, float(val) * m)), 4) for m in (1.0, *mults)}
+        return sorted(vals)
+
+    def _around_int(val: int, deltas: tuple[int, ...], low: int) -> list[int]:
+        vals = {max(low, int(val) + d) for d in (0, *deltas)}
+        return sorted(vals)
+
+    if desk == "hold":
+        grid: dict[str, list] = {
+            "min_margin": _around_float(cfg.min_margin, (0.75, 1.25), 5.0, 50.0),
+            "max_vwap_ratio_180d": _around_float(cfg.max_vwap_ratio_180d or 0.90, (0.94, 1.05), 0.70, 1.05),
+            "take_profit_days": _around_int(cfg.take_profit_days, (-1, 2), 0),
+            "take_profit_roi": _around_float(cfg.take_profit_roi, (0.75, 1.5), 1.0, 30.0),
+        }
+        if p and p.sell_vwap180_mult is not None:
+            grid["pricing.sell_vwap180_mult"] = _around_float(p.sell_vwap180_mult, (0.96, 1.04), 0.80, 1.15)
+        return grid
+
+    if desk == "tactical":
+        grid = {
+            "min_spread_pct": _around_float(cfg.min_spread_pct, (0.75, 1.2), 3.0, 35.0),
+            "min_dump_freq_pct": _around_float(cfg.min_dump_freq_pct, (0.8, 1.4), 0.0, 70.0),
+            "take_profit_days": _around_int(cfg.take_profit_days, (-1, 1), 0),
+            "take_profit_roi": _around_float(cfg.take_profit_roi, (0.78, 1.33), 1.0, 20.0),
+        }
+        if p and p.sell_vwap30_mult is not None:
+            grid["pricing.sell_vwap30_mult"] = _around_float(p.sell_vwap30_mult, (0.985, 1.025), 0.98, 1.20)
+        return grid
+
+    grid = {
+        "min_spread_pct": _around_float(cfg.min_spread_pct, (0.77, 1.2), 3.0, 35.0),
+        "min_turnover_m": _around_float(cfg.min_turnover_m, (0.67, 1.45), 5.0, 250.0),
+        "max_hold_days": _around_int(cfg.max_hold_days, (-1, 2), 1),
+    }
+    if p and p.sell_vwap30_mult is not None:
+        grid["pricing.sell_vwap30_mult"] = _around_float(p.sell_vwap30_mult, (0.99, 1.015), 0.99, 1.15)
+    return grid
+
+
+def apply_param_overrides(base_cfg: DeskProfile, params: dict[str, object]) -> DeskProfile:
+    cfg = base_cfg
+    for path, val in params.items():
+        parts = path.split(".")
+        if len(parts) == 1:
+            cfg = dataclasses.replace(cfg, **{parts[0]: val})
+        elif parts[0] == "pricing" and cfg.pricing is not None:
+            cfg = dataclasses.replace(cfg, pricing=dataclasses.replace(cfg.pricing, **{parts[1]: val}))
+        elif parts[0] == "selection":
+            cfg = dataclasses.replace(cfg, selection=dataclasses.replace(cfg.selection, **{parts[1]: val}))
+    return cfg
+
 
 def summarize_replay_statuses(trades: list[dict]) -> dict[str, float | int]:
     """Splits replay P&L into closed trades, TIME_STOP exits, and late-window OPEN_MTM positions."""
@@ -80,6 +196,7 @@ def summarize_replay_statuses(trades: list[dict]) -> dict[str, float | int]:
         "open_mtm_count": len(open_trades),
         "open_mtm_pnl": open_mtm_pnl,
     }
+
 
 def first_v3_blocker(row: pd.Series, desk_name: str, cfg, scfg) -> str:
     """Returns the first v3 selection or sizing gate that rejects `row` on `desk_name`."""
@@ -126,6 +243,7 @@ def first_v3_blocker(row: pd.Series, desk_name: str, cfg, scfg) -> str:
 
     return "passed_filters"
 
+
 def load_sde_item_metadata(sqlite_path: str = SQLITE_PATH) -> pd.DataFrame:
     """Loads published marketable item metadata from SDE SQLite once for fast point-in-time joins."""
     if not sqlite_path or not os.path.exists(sqlite_path):
@@ -159,10 +277,7 @@ def build_v3_point_in_time_universe(
     sde_meta_df: pd.DataFrame,
     qcfg=UNIVERSE_QUERY_CONFIG,
 ) -> pd.DataFrame:
-    """
-    Computes `v3` base metrics plus swing/spread stability metrics strictly on or
-    before `as_of_date` (`h.date <= cutoff`) with zero future look-ahead.
-    """
+    """Computes `v3` base metrics plus swing/spread stability metrics strictly on or before `as_of_date`."""
     date_str = str(as_of_date)[:10]
     lookback_days = max(int(qcfg.history_lookback_days), 60)
 
@@ -463,7 +578,7 @@ def simulate_trade_trajectory(
             if sold_qty >= qty and filled_qty >= qty:
                 status = "TARGET_HIT"
                 break
-            elif sold_qty == filled_qty and day_idx > buy_cutoff:
+            if sold_qty == filled_qty and day_idx > buy_cutoff:
                 status = "TARGET_HIT"
                 break
             continue
@@ -532,164 +647,149 @@ def simulate_trade_trajectory(
         "roi_pct": round(roi_pct, 2),
     }
 
-def simulate_v3_on_date(
-    df_pit: pd.DataFrame,
+
+def simulate_v3_on_enriched(
+    df_enriched: pd.DataFrame,
     total_budget: float,
-    bl_items: set[str],
-    bl_groups: set[str],
-    bl_meta: dict,
-    sqlite_path: str = SQLITE_PATH,
-    duckdb_path: str = DUCKDB_PATH,
+    *,
     as_of_date: str | None = None,
     debug_desks: bool = True,
-) -> tuple[list[dict], pd.DataFrame]:
-    """Runs a clean-slate `v3` multi-desk waterfall on a point-in-time snapshot `df_pit`."""
-    df_enriched = enrich_universe_fundamentals(df_pit, sqlite_path, duckdb_path)
-
-    class _EmptyIncumbents:
-        active_buys = {}
-        active_sells = {}
-        asset_qtys = {}
-        significant_assets = set()
-        desk_sticky_ids = set()
-
+    profile_overrides: dict[str, DeskProfile] | None = None,
+) -> tuple[list[dict], list[dict]]:
+    """Runs a clean-slate `v3` multi-desk waterfall in-memory without writing live ledgers."""
+    desk_profiles = _resolve_profiles(profile_overrides)
     scale_factor = max(1.0, min(2.5, total_budget / 50.0e9))
     claimed_ids: set[int] = set()
     carried_slack = 0.0
     picks: list[dict] = []
+    blocker_records: list[dict] = []
 
-    for desk_name in DESK_ORDER:
-        desk = Desk(desk_type=desk_name)
-        cfg = Desk.get_desk_profile(desk_name)
-        scfg = cfg.selection
-        target_budget = (total_budget * desk.ratio) + carried_slack
+    import services.desk_config as desk_cfg_mod
 
-        base_mask = build_universe_exclusion_mask(
-            df=df_enriched,
-            claimed_ids=claimed_ids,
-            incumbents=_EmptyIncumbents(),
-            bl_items=bl_items,
-            bl_groups=bl_groups,
-            bl_meta=bl_meta,
-            losing_tids=None,
-        )
-        eligible_df = df_enriched[base_mask].copy()
+    prev_profiles = desk_cfg_mod.DESK_PROFILES
+    desk_cfg_mod.DESK_PROFILES = desk_profiles
+    try:
+        for desk_name in DESK_ORDER:
+            cfg = desk_profiles[desk_name]
+            scfg = cfg.selection
+            target_budget = (total_budget * cfg.ratio) + carried_slack
+            desk = Desk(desk_type=desk_name)
 
-        # Per-gate breakdown before _v3_select_candidates
-        s_class = eligible_df["supply_class"]
-        price_ok = eligible_df[cfg.price_col].between(cfg.min_price_m, cfg.max_price_m)
-        if cfg.excluded_categories and "category_name" in eligible_df.columns:
-            price_ok &= ~eligible_df["category_name"].isin(cfg.excluded_categories)
+            s_class = df_enriched["supply_class"]
+            price_ok = df_enriched[cfg.price_col].between(cfg.min_price_m, cfg.max_price_m)
+            if cfg.excluded_categories and "category_name" in df_enriched.columns:
+                price_ok &= ~df_enriched["category_name"].isin(cfg.excluded_categories)
 
-        if desk_name == "evergreen":
-            arch_ok = price_ok & (
-                (s_class == "MANUFACTURED")
-                | (eligible_df["daily_turnover_m"] >= scfg.turnover_archetype_floor_m)
-            )
-        elif desk_name == "tactical":
-            arch_ok = price_ok & (
-                s_class.isin(["LP_FACTION", "FARMED_RNG"])
-                | (eligible_df["dump_freq_pct"] >= scfg.non_archetype_min_dump_freq_pct)
-            )
-        else:
-            ratio_cap = cfg.max_vwap_ratio_180d if cfg.max_vwap_ratio_180d is not None else 0.90
-            inelastic_hold = (eligible_df["price_m_30d"] <= (eligible_df["price_m_180d"] * ratio_cap)) & s_class.isin(
-                ["FARMED_RNG", "LP_FACTION"]
-            )
-            deep_mfg_hold = (
-                eligible_df["price_m_30d"]
-                <= (
-                    eligible_df["price_m_180d"]
-                    * min(scfg.hold_deep_mfg_ratio_cap, ratio_cap - scfg.hold_deep_mfg_ratio_offset)
+            if desk_name == "evergreen":
+                arch_ok = price_ok & (
+                    (s_class == "MANUFACTURED")
+                    | (df_enriched["daily_turnover_m"] >= scfg.turnover_archetype_floor_m)
                 )
-            ) & (s_class == "MANUFACTURED")
-            arch_ok = price_ok & (inelastic_hold | deep_mfg_hold)
+            elif desk_name == "tactical":
+                arch_ok = price_ok & (
+                    s_class.isin(["LP_FACTION", "FARMED_RNG"])
+                    | (df_enriched["dump_freq_pct"] >= scfg.non_archetype_min_dump_freq_pct)
+                )
+            else:
+                ratio_cap = cfg.max_vwap_ratio_180d if cfg.max_vwap_ratio_180d is not None else 0.90
+                inelastic_hold = (df_enriched["price_m_30d"] <= (df_enriched["price_m_180d"] * ratio_cap)) & s_class.isin(
+                    ["FARMED_RNG", "LP_FACTION"]
+                )
+                deep_mfg_hold = (
+                    df_enriched["price_m_30d"]
+                    <= (
+                        df_enriched["price_m_180d"]
+                        * min(scfg.hold_deep_mfg_ratio_cap, ratio_cap - scfg.hold_deep_mfg_ratio_offset)
+                    )
+                ) & (s_class == "MANUFACTURED")
+                arch_ok = price_ok & (inelastic_hold | deep_mfg_hold)
 
-        arch_df = eligible_df[arch_ok]
-        n_basic = int(arch_df.apply(lambda r: passes_desk_basic_checks(r, desk_name), axis=1).sum())
-        n_trend = int(arch_df.apply(lambda r: passes_desk_price_trend(r, desk_name), axis=1).sum())
-        n_range = int(arch_df.apply(lambda r: passes_desk_range_position(r, desk_name), axis=1).sum())
-        n_flow = int(arch_df.apply(lambda r: passes_desk_flow_pressure(r, desk_name), axis=1).sum())
-        n_liq = int(arch_df.apply(lambda r: passes_desk_liquidity_history(r, desk_name), axis=1).sum())
-        n_recent = int(arch_df.apply(lambda r: passes_desk_recent_flow(r, desk_name), axis=1).sum())
-        n_swing = int(arch_df.apply(lambda r: passes_desk_swing_and_spread(r, desk_name), axis=1).sum())
+            arch_df = df_enriched[arch_ok]
+            n_basic = int(arch_df.apply(lambda r: passes_desk_basic_checks(r, desk_name), axis=1).sum()) if debug_desks else 0
+            n_trend = int(arch_df.apply(lambda r: passes_desk_price_trend(r, desk_name), axis=1).sum()) if debug_desks else 0
+            n_range = int(arch_df.apply(lambda r: passes_desk_range_position(r, desk_name), axis=1).sum()) if debug_desks else 0
+            n_flow = int(arch_df.apply(lambda r: passes_desk_flow_pressure(r, desk_name), axis=1).sum()) if debug_desks else 0
+            n_liq = int(arch_df.apply(lambda r: passes_desk_liquidity_history(r, desk_name), axis=1).sum()) if debug_desks else 0
+            n_recent = int(arch_df.apply(lambda r: passes_desk_recent_flow(r, desk_name), axis=1).sum()) if debug_desks else 0
+            n_swing = int(arch_df.apply(lambda r: passes_desk_swing_and_spread(r, desk_name), axis=1).sum()) if debug_desks else 0
 
-        candidates = _v3_select_candidates(eligible_df, desk, scale_factor=scale_factor)
-        if claimed_ids and "type_id" in candidates.columns:
-            candidates = candidates[~candidates["type_id"].astype(int).isin(claimed_ids)]
+            candidates = _v3_select_candidates(df_enriched, desk, scale_factor=scale_factor)
+            if claimed_ids and "type_id" in candidates.columns:
+                candidates = candidates[~candidates["type_id"].astype(int).isin(claimed_ids)]
 
-        skips = {"price": 0, "margin": 0, "unit_cap": 0, "flow": 0, "min_cap": 0, "budget": 0}
-        allocated_cap = 0.0
-        picked_count = 0
+            skips = {"price": 0, "margin": 0, "unit_cap": 0, "flow": 0, "min_cap": 0, "budget": 0}
+            allocated_cap = 0.0
+            picked_count = 0
 
-        for _, row in candidates.iterrows():
-            remaining_budget = target_budget - allocated_cap
-            if remaining_budget <= 0:
-                break
+            for _, row in candidates.iterrows():
+                remaining_budget = target_budget - allocated_cap
+                if remaining_budget <= 0:
+                    break
 
-            blocker = first_v3_blocker(row, desk_name, cfg, scfg)
-            if blocker != "passed_filters":
-                records.append({
-                    "as_of_date": as_of_date,
-                    "desk": desk_name,
-                    "type_id": int(row["type_id"]),
+                blocker = first_v3_blocker(row, desk_name, cfg, scfg)
+                if blocker != "passed_filters":
+                    blocker_records.append({
+                        "as_of_date": as_of_date,
+                        "desk": desk_name,
+                        "type_id": int(row["type_id"]),
+                        "name": row["item_name"],
+                        "blocker": blocker,
+                    })
+                    continue
+
+                tid = int(row["type_id"])
+                pricing = _v3_price_candidate(row, desk)
+                if pricing is None:
+                    skips["price"] += 1
+                    continue
+
+                sizing, skip_reason = _v3_size_line_with_reason(row, pricing, desk, remaining_budget)
+                if sizing is None or skip_reason is not None:
+                    if skip_reason in skips:
+                        skips[skip_reason] += 1
+                    continue
+
+                spike_ratio, _ = detect_volume_spike_7d(row)
+                allocated_cap += sizing["capital"]
+                claimed_ids.add(tid)
+                picked_count += 1
+                picks.append({
+                    "desk_type": desk_name,
+                    "type_id": tid,
                     "name": row["item_name"],
-                    "blocker": blocker,
+                    "supply_class": str(row.get("supply_class") or "UNKNOWN"),
+                    "natural_cycle_days": float(row.get("natural_cycle_days") or cfg.max_hold_days),
+                    "qty": int(sizing["qty"]),
+                    "spike_ratio": spike_ratio,
+                    "target_buy": round(float(pricing["target_buy"]), 2),
+                    "target_sell": round(float(pricing["target_sell"]), 2),
+                    "projected_margin": round(float(pricing["net_margin"]), 2),
+                    "planned_capital": round(float(sizing["capital"]), 2),
+                    "projected_profit": round(float(sizing["profit"]), 2),
                 })
-                continue
+                if allocated_cap >= (target_budget * BUDGET_FILL_STOP_RATIO):
+                    break
 
-            tid = int(row["type_id"])
-            pricing = _v3_price_candidate(row, desk)
-            if pricing is None:
-                skips["price"] += 1
-                continue
+            if debug_desks:
+                dt_label = f"[{as_of_date}] " if as_of_date else ""
+                print(
+                    f"  {dt_label}{desk_name:<9} arch={len(arch_df):>4} | "
+                    f"basic={n_basic:>3} trend={n_trend:>3} rng={n_range:>3} "
+                    f"flow={n_flow:>3} liq={n_liq:>3} rec={n_recent:>3} swing={n_swing:>3} | "
+                    f"cands={len(candidates):>3} picked={picked_count:>2} "
+                    f"skips={skips} cap={allocated_cap/1e9:.2f}/{target_budget/1e9:.2f}B"
+                )
 
-            sizing, skip_reason = _v3_size_line_with_reason(row, pricing, desk, remaining_budget)
-            if sizing is None or skip_reason is not None:
-                if skip_reason in skips:
-                    skips[skip_reason] += 1
-                continue
+            carried_slack = max(0.0, target_budget - allocated_cap)
+    finally:
+        desk_cfg_mod.DESK_PROFILES = prev_profiles
 
-            spike_ratio, _ = detect_volume_spike_7d(row)
-            allocated_cap += sizing["capital"]
-            claimed_ids.add(tid)
-            picked_count += 1
-            picks.append({
-                "desk_type": desk_name,
-                "type_id": tid,
-                "name": row["item_name"],
-                "supply_class": str(row.get("supply_class") or "UNKNOWN"),
-                "natural_cycle_days": float(row.get("natural_cycle_days") or cfg.max_hold_days),
-                "qty": int(sizing["qty"]),
-                "spike_ratio": spike_ratio,
-                "target_buy": round(float(pricing["target_buy"]), 2),
-                "target_sell": round(float(pricing["target_sell"]), 2),
-                "projected_margin": round(float(pricing["net_margin"]), 2),
-                "planned_capital": round(float(sizing["capital"]), 2),
-                "projected_profit": round(float(sizing["profit"]), 2),
-            })
-            if allocated_cap >= (target_budget * BUDGET_FILL_STOP_RATIO):
-                break
-
-        if debug_desks:
-            dt_label = f"[{as_of_date}] " if as_of_date else ""
-            print(
-                f"  {dt_label}{desk_name:<9} arch={len(arch_df):>4} | "
-                f"basic={n_basic:>3} trend={n_trend:>3} rng={n_range:>3} "
-                f"flow={n_flow:>3} liq={n_liq:>3} rec={n_recent:>3} swing={n_swing:>3} | "
-                f"cands={len(candidates):>3} picked={picked_count:>2} "
-                f"skips={skips} cap={allocated_cap/1e9:.2f}/{target_budget/1e9:.2f}B"
-            )
-
-        carried_slack = max(0.0, target_budget - allocated_cap)
-
-    return picks, df_enriched
+    return picks, blocker_records
 
 
 def diagnose_rejection_reason_v3(
     row: pd.Series,
     desk_name: str,
-    base_mask_val: bool,
     picked_ids_by_desk: dict[str, set[int]],
 ) -> str:
     """Pinpoints the first `v3` rule that kept `row` out of `desk_name`."""
@@ -702,9 +802,6 @@ def diagnose_rejection_reason_v3(
 
     if tid in picked_ids_by_desk.get(desk_name, set()):
         return "PICKED"
-
-    if not base_mask_val:
-        return "EXCLUDED_BLACKLIST_OR_CATEGORY"
 
     cfg = Desk.get_desk_profile(desk_name)
     scfg = cfg.selection
@@ -724,7 +821,7 @@ def diagnose_rejection_reason_v3(
     elif desk_name == "tactical":
         if not (s_class in ("LP_FACTION", "FARMED_RNG") or dump_freq >= scfg.non_archetype_min_dump_freq_pct):
             return "V3_ARCHETYPE_FILTERED"
-    else:  # hold
+    else:
         ratio_cap = cfg.max_vwap_ratio_180d if cfg.max_vwap_ratio_180d is not None else 0.90
         inelastic_hold = (p_30d <= (p_180d * ratio_cap)) and s_class in ("FARMED_RNG", "LP_FACTION")
         deep_mfg_hold = (
@@ -760,28 +857,9 @@ def audit_missed_winners_v3(
     bars_map: dict[int, list[dict]],
     as_of_date: str,
     picks: list[dict],
-    bl_items: set[str],
-    bl_groups: set[str],
-    bl_meta: dict,
     min_profit_isk: float = 15_000_000.0,
 ) -> list[dict]:
     """Scans eligible point-in-time universe for profitable trajectories missed by `v3`."""
-    class _EmptyIncumbents:
-        active_buys = {}
-        active_sells = {}
-        asset_qtys = {}
-        significant_assets = set()
-        desk_sticky_ids = set()
-
-    base_mask = build_universe_exclusion_mask(
-        df=df_pit_enriched,
-        claimed_ids=set(),
-        incumbents=_EmptyIncumbents(),
-        bl_items=bl_items,
-        bl_groups=bl_groups,
-        bl_meta=bl_meta,
-        losing_tids=None,
-    )
 
     picked_by_desk: dict[str, set[int]] = {d: set() for d in DESK_ORDER}
     picked_union: set[int] = set()
@@ -790,7 +868,7 @@ def audit_missed_winners_v3(
         picked_union.add(int(p["type_id"]))
 
     missed_records: list[dict] = []
-    scan_df = df_pit_enriched[base_mask & (df_pit_enriched["daily_turnover_m"] >= 10.0)]
+    scan_df = df_pit_enriched[df_pit_enriched["daily_turnover_m"] >= 10.0]
 
     for idx, row in scan_df.iterrows():
         tid = int(row["type_id"])
@@ -846,8 +924,7 @@ def audit_missed_winners_v3(
         if sim["realized_pnl"] < min_profit_isk:
             continue
 
-        blocker = diagnose_rejection_reason_v3(row, bench_desk, bool(base_mask.loc[idx]), picked_by_desk)
-        blocker = first_v3_blocker(row, bench_desk, cfg, cfg.selection)
+        blocker = diagnose_rejection_reason_v3(row, bench_desk, picked_by_desk)
         missed_records.append({
             "as_of_date": as_of_date,
             "desk": bench_desk.upper(),
@@ -867,17 +944,15 @@ def audit_missed_winners_v3(
     return missed_records
 
 
-def run_walkforward_replay_v3(
+def prepare_replay_snapshots_v3(
     con: duckdb.DuckDBPyConnection,
     sde_meta_df: pd.DataFrame,
     days_back: int = 45,
     step_days: int = 5,
     horizon_days: int = 14,
-    budget: float = 50.0e9,
     sqlite_path: str = SQLITE_PATH,
     duckdb_path: str = DUCKDB_PATH,
-) -> dict:
-    """Executes a multi-date point-in-time walk-forward replay for `v3`."""
+) -> list[Snapshot]:
     max_date_row = con.execute("SELECT MAX(date) FROM forge_market_history").fetchone()
     if not max_date_row or max_date_row[0] is None:
         raise RuntimeError("forge_market_history is empty; run scripts/sync_market_data.py first.")
@@ -894,31 +969,42 @@ def run_walkforward_replay_v3(
     if not eval_dates:
         eval_dates = [latest_eval_date]
 
-    bl_items, bl_groups, bl_meta = load_active_blacklist()
-    trade_logs: list[dict] = []
-    missed_all: list[dict] = []
-
+    snapshots: list[Snapshot] = []
     for dt in eval_dates:
         dt_str = str(dt)
         df_pit = build_v3_point_in_time_universe(con, dt_str, sde_meta_df)
         if df_pit.empty:
             continue
-
         bars_map = fetch_forward_bars_map(con, dt_str, horizon_days)
-        picks, df_enr = simulate_v3_on_date(
-            df_pit,
+        df_enr = enrich_universe_fundamentals(df_pit, sqlite_path, duckdb_path)
+        snapshots.append((dt_str, df_enr, bars_map))
+    return snapshots
+
+
+def evaluate_profiles_v3(
+    snapshots: list[Snapshot],
+    budget: float,
+    profiles: dict[str, DeskProfile],
+    *,
+    debug_desks: bool = False,
+    include_missed: bool = True,
+) -> tuple[list[dict], list[dict], list[dict]]:
+    trade_logs: list[dict] = []
+    missed_all: list[dict] = []
+    blockers_all: list[dict] = []
+
+    for dt_str, df_enr, bars_map in snapshots:
+        picks, blockers = simulate_v3_on_enriched(
+            df_enr,
             total_budget=budget,
-            bl_items=bl_items,
-            bl_groups=bl_groups,
-            bl_meta=bl_meta,
-            sqlite_path=sqlite_path,
-            duckdb_path=duckdb_path,
             as_of_date=dt_str,
-            debug_desks=True,
+            debug_desks=debug_desks,
+            profile_overrides=profiles,
         )
+        blockers_all.extend(blockers)
 
         for p in picks:
-            cfg = Desk.get_desk_profile(p["desk_type"])
+            cfg = profiles[p["desk_type"]]
             hold_days = int(round(p["natural_cycle_days"]))
             sim = simulate_trade_trajectory(
                 future_bars=bars_map.get(p["type_id"], []),
@@ -929,28 +1015,123 @@ def run_walkforward_replay_v3(
                 take_profit_days=cfg.take_profit_days,
                 take_profit_roi=cfg.take_profit_roi,
             )
-            trade_logs.append({
-                **p,
-                "as_of_date": dt_str,
-                **sim,
-            })
+            trade_logs.append({**p, "as_of_date": dt_str, **sim})
 
-        missed_all.extend(
-            audit_missed_winners_v3(
-                df_enr,
-                bars_map,
-                dt_str,
-                picks,
-                bl_items,
-                bl_groups,
-                bl_meta,
+        if include_missed:
+            missed_all.extend(
+                audit_missed_winners_v3(
+                    df_enr,
+                    bars_map,
+                    dt_str,
+                    picks,
+                )
             )
+
+    return trade_logs, missed_all, blockers_all
+
+
+def optimize_desks_loop_v3(
+    snapshots: list[Snapshot],
+    budget: float,
+    *,
+    desks: list[str] | None = None,
+    grids: dict[str, dict[str, list]] | None = None,
+    max_trials_per_desk: int = 40,
+    sequential_lock: bool = True,
+    use_mtm: bool = False,
+) -> dict[str, dict]:
+    target_desks = desks or list(DESK_ORDER)
+    active_profiles = copy.deepcopy(DESK_PROFILES)
+    results: dict[str, dict] = {}
+
+    for desk in target_desks:
+        grid = grids.get(desk, {}) if grids else build_desk_param_grid(desk, active_profiles)
+        keys = list(grid.keys())
+        combos = list(itertools.product(*(grid[k] for k in keys))) if keys else [()]
+        if len(combos) > max_trials_per_desk:
+            step = len(combos) / max_trials_per_desk
+            combos = [combos[int(i * step)] for i in range(max_trials_per_desk)]
+
+        base_trades, _, _ = evaluate_profiles_v3(
+            snapshots, budget, active_profiles,
+            debug_desks=False, include_missed=False,
+        )
+        baseline_metrics = score_desk_trades(
+            pd.DataFrame([t for t in base_trades if t["desk_type"] == desk]),
+            use_mtm=use_mtm,
         )
 
+        best_score = baseline_metrics["score"]
+        best_params: dict[str, object] = {}
+        best_profile = active_profiles[desk]
+        best_metrics = baseline_metrics
+
+        for combo in combos:
+            trial_params = dict(zip(keys, combo))
+            trial_profiles = copy.deepcopy(active_profiles)
+            trial_profiles[desk] = apply_param_overrides(trial_profiles[desk], trial_params)
+
+            trial_trades, _, _ = evaluate_profiles_v3(
+                snapshots, budget, trial_profiles,
+                debug_desks=False, include_missed=False,
+            )
+            metrics = score_desk_trades(
+                pd.DataFrame([t for t in trial_trades if t["desk_type"] == desk]),
+                use_mtm=use_mtm,
+            )
+
+            if metrics["score"] > best_score:
+                best_score = metrics["score"]
+                best_params = trial_params
+                best_profile = trial_profiles[desk]
+                best_metrics = metrics
+
+        if sequential_lock:
+            active_profiles[desk] = best_profile
+
+        results[desk] = {
+            "baseline_metrics": baseline_metrics,
+            "best_params": best_params,
+            "metrics": best_metrics,
+            "profile": best_profile,
+        }
+
+    return results
+
+
+def run_walkforward_replay_v3(
+    con: duckdb.DuckDBPyConnection,
+    sde_meta_df: pd.DataFrame,
+    days_back: int = 45,
+    step_days: int = 5,
+    horizon_days: int = 14,
+    budget: float = 50.0e9,
+    sqlite_path: str = SQLITE_PATH,
+    duckdb_path: str = DUCKDB_PATH,
+    debug_desks: bool = True,
+    profile_overrides: dict[str, DeskProfile] | None = None,
+) -> dict:
+    snapshots = prepare_replay_snapshots_v3(
+        con=con,
+        sde_meta_df=sde_meta_df,
+        days_back=days_back,
+        step_days=step_days,
+        horizon_days=horizon_days,
+        sqlite_path=sqlite_path,
+        duckdb_path=duckdb_path,
+    )
+    profiles = _resolve_profiles(profile_overrides)
+    trade_logs, missed_all, blockers_all = evaluate_profiles_v3(
+        snapshots, budget, profiles,
+        debug_desks=debug_desks, include_missed=True,
+    )
+
     return {
-        "eval_dates": [str(d) for d in eval_dates],
+        "eval_dates": [dt for dt, _, _ in snapshots],
         "trades": pd.DataFrame(trade_logs),
         "missed": missed_all,
+        "blockers": blockers_all,
+        "snapshots": snapshots,
     }
 
 
@@ -960,6 +1141,10 @@ def print_replay_report_v3(report: dict) -> None:
     missed: list[dict] = report["missed"]
 
     print("\n" + "=" * 96)
+    if not eval_dates:
+        print("POINT-IN-TIME WALK-FORWARD REPLAY [V3] (0 Decision Dates)")
+        print("=" * 96)
+        return
     print(f"POINT-IN-TIME WALK-FORWARD REPLAY [V3] ({len(eval_dates)} Decision Dates: {eval_dates[0]} -> {eval_dates[-1]})")
     print("=" * 96)
 
@@ -991,7 +1176,8 @@ def print_replay_report_v3(report: dict) -> None:
             f"{desk.upper():<10} | {n_orders:>6} | {fill_pct:>5.1f}% | {hit_pct:>5.1f}% | "
             f"{tp_pct:>4.1f}% | {stop_pct:>5.1f}% | {deployed/1e9:>8.2f}B | {realized/1e9:>+10.2f}B | {roi:>11.2f}%"
         )
-    trades_list = df_trades.to_dict("records") if df_trades is not None and not df_trades.empty else []
+
+    trades_list = df_trades.to_dict("records")
     stats = summarize_replay_statuses(trades_list)
     print(
         f"  CLOSED ({stats['closed_count']} trades): {stats['closed_realized_pnl'] / 1e9:+.2f}B realized "
@@ -999,6 +1185,7 @@ def print_replay_report_v3(report: dict) -> None:
         f"| OPEN_MTM ({stats['open_mtm_count']}): {stats['open_mtm_pnl'] / 1e9:+.2f}B"
     )
     print("-" * len(header))
+
     filled_all = df_trades[df_trades["filled_qty"] > 0]
     deployed_all = float(filled_all["deployed_capital"].sum())
     realized_all = float(filled_all["realized_pnl"].sum())
@@ -1032,8 +1219,7 @@ def print_replay_report_v3(report: dict) -> None:
 
     blocker_stats: dict[str, list[float]] = {}
     for m in missed:
-        r = m.get("blocker", "UNKNOWN")
-        blocker_stats.setdefault(r, []).append(m["realized_pnl"])
+        blocker_stats.setdefault(m.get("blocker", "UNKNOWN"), []).append(m["realized_pnl"])
 
     for reason, pnls in sorted(blocker_stats.items(), key=lambda x: -sum(x[1]))[:6]:
         print(f"  - {reason:<34}: {len(pnls):>3} opportunities | {sum(pnls)/1e9:>+6.2f}B missed realized profit")
@@ -1049,12 +1235,33 @@ def print_replay_report_v3(report: dict) -> None:
         )
 
 
-def main():
-    parser = argparse.ArgumentParser(description="Point-in-time walk-forward replay & missed-winner auditor (v3).")
+def _maybe_write_desk_config(results: dict[str, dict], config_path: str) -> None:
+    with open(config_path, "r", encoding="utf-8") as f:
+        src = f.read()
+    updated = src
+    for desk, res in results.items():
+        paths = set(res["best_params"].keys())
+        if paths:
+            updated = _replace_desk_paths_in_source(updated, desk, res["profile"], paths)
+    if updated != src:
+        with open(config_path, "w", encoding="utf-8") as f:
+            f.write(updated)
+        print(f"[+] Updated {config_path} with optimized desk parameters.")
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Point-in-time walk-forward replay & per-desk optimizer (v3).")
     parser.add_argument("--days-back", type=int, default=45, help="Total historical lookback window in days (default: 45)")
     parser.add_argument("--step-days", type=int, default=5, help="Days between simulated decision dates (default: 5)")
     parser.add_argument("--horizon-days", type=int, default=14, help="Forward execution horizon per decision date (default: 14)")
     parser.add_argument("--budget", type=float, default=50.0, help="Simulated portfolio budget in billions ISK (default: 50.0)")
+    parser.add_argument("--quiet-desks", action="store_true", help="Suppress per-desk gate debug lines during replay")
+    parser.add_argument("--optimize", action="store_true", help="Run per-desk parameter optimization loop")
+    parser.add_argument("--opt-trials", type=int, default=40, help="Max trials per desk (default: 40)")
+    parser.add_argument("--holdout-snapshots", type=int, default=2, help="Trailing snapshots reserved for holdout validation")
+    parser.add_argument("--opt-out", type=str, default="", help="Optional JSON output path for optimization summary")
+    parser.add_argument("--write-config", action="store_true", help="Patch winning params into services/desk_config.py")
+    parser.add_argument("--use-mtm", action="store_true", help="Score optimizer trials on MTM PnL instead of realized PnL")
     args = parser.parse_args()
 
     sde_meta_df = load_sde_item_metadata(SQLITE_PATH)
@@ -1069,11 +1276,71 @@ def main():
             budget=args.budget * 1e9,
             sqlite_path=SQLITE_PATH,
             duckdb_path=DUCKDB_PATH,
+            debug_desks=not args.quiet_desks,
         )
+        print_replay_report_v3(report)
+
+        if args.optimize:
+            snapshots = report["snapshots"]
+            holdout_n = min(max(0, args.holdout_snapshots), max(0, len(snapshots) - 1))
+            train_snaps = snapshots[:-holdout_n] if holdout_n > 0 else snapshots
+            holdout_snaps = snapshots[-holdout_n:] if holdout_n > 0 else []
+
+            opt_results = optimize_desks_loop_v3(
+                snapshots=train_snaps,
+                budget=args.budget * 1e9,
+                max_trials_per_desk=args.opt_trials,
+                sequential_lock=True,
+                use_mtm=args.use_mtm,
+            )
+
+            opt_profiles = {d: res["profile"] for d, res in opt_results.items()}
+            holdout_summary: dict[str, dict] = {}
+            if holdout_snaps:
+                h_trades, _, _ = evaluate_profiles_v3(
+                    holdout_snaps, args.budget * 1e9, opt_profiles,
+                    debug_desks=False, include_missed=False,
+                )
+                for desk in DESK_ORDER:
+                    holdout_summary[desk] = score_desk_trades(
+                        pd.DataFrame([t for t in h_trades if t["desk_type"] == desk]),
+                        use_mtm=args.use_mtm,
+                    )
+
+            print("\n" + "=" * 96)
+            print("PER-DESK OPTIMIZATION SUMMARY [V3]")
+            print("=" * 96)
+            serializable: dict[str, dict] = {}
+            for desk, res in opt_results.items():
+                print(
+                    f"  {desk.upper():<9} | base_score={res['baseline_metrics']['score']:+.4f} "
+                    f"-> best_score={res['metrics']['score']:+.4f} | params={res['best_params']}"
+                )
+                if desk in holdout_summary:
+                    print(
+                        f"             holdout: pnl={holdout_summary[desk]['realized_pnl']/1e9:+.2f}B "
+                        f"roi={holdout_summary[desk]['roi_pct']:+.2f}% stop={holdout_summary[desk]['stop_rate']:.1f}%"
+                    )
+                serializable[desk] = {
+                    "baseline_metrics": res["baseline_metrics"],
+                    "best_params": res["best_params"],
+                    "train_metrics": res["metrics"],
+                    "holdout_metrics": holdout_summary.get(desk, {}),
+                }
+
+            if args.opt_out:
+                out_dir = os.path.dirname(args.opt_out)
+                if out_dir:
+                    os.makedirs(out_dir, exist_ok=True)
+                with open(args.opt_out, "w", encoding="utf-8") as f:
+                    json.dump(serializable, f, indent=2)
+                print(f"[+] Wrote optimization report to {args.opt_out}")
+
+            if args.write_config:
+                cfg_path = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "services", "desk_config.py"))
+                _maybe_write_desk_config(opt_results, cfg_path)
     finally:
         con.close()
-
-    print_replay_report_v3(report)
 
 
 if __name__ == "__main__":

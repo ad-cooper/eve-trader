@@ -7,52 +7,6 @@ from services.analytics_db import record_ledger_history_snapshot
 from services.desk_config import DESK_PROFILES, DeskProfile
 from services.storage import read_json
 
-
-@dataclass(frozen=True)
-class IncumbentState:
-    active_buys: dict[int, dict]
-    active_sells: dict[int, dict]
-    asset_qtys: dict[int, int]
-    significant_assets: set[int]
-    desk_sticky_ids: set[int]
-
-
-def resolve_desk_incumbents(
-    df: pd.DataFrame,
-    desk_type: str,
-    claimed_ids: set[int],
-    active_buys: dict[int, dict],
-    active_sells: dict[int, dict],
-    asset_qtys: dict[int, int],
-    prior_desks: dict[int, str],
-    min_asset_value_isk: float = 50_000_000.0,
-) -> IncumbentState:
-    """Identifies active orders and high-value hangar stacks that must remain sticky on this desk."""
-    price_lookup = dict(zip(df["type_id"].astype(int), df["price_m_30d"] * 1e6))
-    significant_assets = {
-        tid for tid, qty in asset_qtys.items()
-        if (qty * price_lookup.get(tid, 0.0)) >= min_asset_value_isk
-    }
-    incumbent_ids = set(active_buys.keys()) | set(active_sells.keys()) | significant_assets
-
-    other_prior_desks = {tid for tid, d in prior_desks.items() if d != desk_type}
-    if desk_type == "evergreen":
-        desk_sticky_ids = (incumbent_ids - claimed_ids) - other_prior_desks
-    else:
-        desk_sticky_ids = {
-            tid for tid in (incumbent_ids - claimed_ids)
-            if prior_desks.get(tid) == desk_type
-        }
-
-    return IncumbentState(
-        active_buys=active_buys,
-        active_sells=active_sells,
-        asset_qtys=asset_qtys,
-        significant_assets=significant_assets,
-        desk_sticky_ids=desk_sticky_ids,
-    )
-
-
 @dataclass
 class Desk:
     desk_type: str
@@ -131,24 +85,11 @@ class Desk:
         self._positions_cache = (buys, sells, assets, prior_desks)
         return self._positions_cache
 
-    def resolve_incumbents(self, df: pd.DataFrame, claimed_ids: set[int]) -> IncumbentState:
-        buys, sells, assets, prior_desks = self.load_positions()
-        return resolve_desk_incumbents(
-            df=df,
-            desk_type=self.desk_type,
-            claimed_ids=claimed_ids,
-            active_buys=buys,
-            active_sells=sells,
-            asset_qtys=assets,
-            prior_desks=prior_desks,
-        )
-
     def persist_ledger(
         self,
         ledger_rows: list[dict],
         allocated_cap: float,
         budget: float,
-        sticky_kept: int,
         snapshot_time=None,
     ) -> None:
         os.makedirs(self.ledger_dir, exist_ok=True)
@@ -156,7 +97,7 @@ class Desk:
         df_ledger.to_csv(self.ledger_path, index=False)
         print(
             f"[+] Saved {len(ledger_rows)} lines to {self.ledger_path} "
-            f"({sticky_kept} sticky | Allocated: {allocated_cap/1e9:.2f}B / {budget/1e9:.2f}B)"
+            f"(Allocated: {allocated_cap/1e9:.2f}B / {budget/1e9:.2f}B)"
         )
         if df_ledger.empty:
             return

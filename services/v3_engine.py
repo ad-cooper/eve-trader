@@ -16,8 +16,7 @@ from services.desk_config import (
 )
 from services.esi import inspect_ledger_books
 from services.market_universe import (
-    build_market_universe_query,
-    load_market_universe    
+    build_market_universe_query,  
 )
 
 def _v3_risk_scaled_qty(row: pd.Series, base_qty: int, desk_type: str) -> int:

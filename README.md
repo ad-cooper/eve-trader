@@ -19,7 +19,6 @@ Capital is allocated across three specialized desks in priority order (**Hold �
 ## Key Risk & Execution Controls
 
 * **Live Executable Margin Gating (`live_exec_margin`):** On Tactical and Evergreen desks, projected exit targets are capped against live Jita `lowest_ask` (`min(target_sell, live_ask)`), blocking new buy orders whenever historical 30-day VWAPs mask a collapsed live spread.
-* **Sticky Inventory Carry-Over & `allow_new_buy` Gating:** Active sell orders and hangar inventory remain pinned to their assigned desk across daily rebuilds so exit pricing continues uninterrupted—while `allow_new_buy=False` suppresses additional buy recommendations until spreads recover.
 * **Liquidity- & Bid-Share-Aware Position Sizing:** Line quantities scale against inferred Jita bid-side fill share (`bid_share_30d`), desk volume caps (`vol_pct`), and per-line ISK limits (`max_line_cap`).
 * **Centralized EVE Accounting & Tick Precision:** Enforces EVE 4-significant-figure tick rounding (`round_up_eve`, `round_down_eve`), broker/SCC buy surcharges, exit sales taxes, and FIFO/weighted cost-basis tracking.
 * **Live Order & Buy Advisors:**
@@ -34,7 +33,6 @@ Capital is allocated across three specialized desks in priority order (**Hold �
 eve-trader/
 ├── services/
 │   ├── accounting.py       # EVE tick math, fees, net proceeds, projected margin formulas
-│   ├── blacklist.py        # Item and market-group exclusion filters
 │   ├── esi.py              # Live Jita 4-4 order book & character order/asset telemetry
 │   ├── ledgers.py          # DeskProfiles, candidate selection, pricing, sizing & order annotation
 │   ├── market.py           # Market price cache & DuckDB/SDE analytics queries

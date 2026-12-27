@@ -2,23 +2,6 @@ import pandas as pd
 
 from services.analytics_db import query_analytics_df
 from services.desk_config import UNIVERSE_QUERY_CONFIG, UniverseQueryConfig
-from services.exclusions import (
-    sql_excluded_market_groups_clause,
-    sql_non_expired_description_clause,
-)
-from services.ledgers import (
-    IncumbentState
-)
-from services.desk_config import DESK_PROFILES, UNIVERSE_QUERY_CONFIG, UniverseQueryConfig
-from services.exclusions import (
-    build_static_exclusion_mask,
-    sql_excluded_market_groups_clause,
-    sql_non_expired_description_clause,
-)
-
-def load_market_universe(qcfg: UniverseQueryConfig = UNIVERSE_QUERY_CONFIG) -> pd.DataFrame:
-    """Loads the candidate market universe DataFrame from analytics + attached SDE."""
-    return query_analytics_df(build_market_universe_query(qcfg), read_only=True, attach_sde=True)
 
 def build_market_universe_query(qcfg: UniverseQueryConfig = UNIVERSE_QUERY_CONFIG) -> str:
     """Builds the SQL query used to compute rolling market metrics and join SDE metadata."""
@@ -105,57 +88,5 @@ def build_market_universe_query(qcfg: UniverseQueryConfig = UNIVERSE_QUERY_CONFI
     JOIN sde.invTypes t ON m.type_id = t.typeID
     JOIN sde.invGroups g ON t.groupID = g.groupID
     JOIN sde.invCategories c ON g.categoryID = c.categoryID
-    WHERE t.published = 1
-      AND t.marketGroupID IS NOT NULL
-      AND {sql_excluded_market_groups_clause("t.marketGroupID")}
-      AND {sql_non_expired_description_clause("t.description")}
+    WHERE t.published = 1 AND t.marketGroupID IS NOT NULL
     """
-
-def build_universe_exclusion_mask(
-    df: pd.DataFrame,
-    claimed_ids: set[int],
-    incumbents: IncumbentState,
-    bl_items: set[str] | None = None,
-    bl_groups: set[str] | None = None,
-    bl_meta: dict | None = None,
-    losing_tids: set[int] | None = None,
-    extra_excluded_categories: tuple[str, ...] = (),
-) -> pd.Series:
-    """Builds the boolean eligibility mask separating permanent/seasonal exclusions from desk screening."""
-    keep = build_static_exclusion_mask(
-        df=df,
-        bl_items=bl_items,
-        bl_groups=bl_groups,
-        bl_meta=bl_meta,
-        extra_excluded_categories=extra_excluded_categories,
-    )
-
-    sticky_ids = set(incumbents.desk_sticky_ids or ()) if incumbents else set()
-    tids = df["type_id"] if "type_id" in df.columns else None
-
-    if claimed_ids and tids is not None:
-        keep &= ~tids.isin(claimed_ids)
-
-    if losing_tids and tids is not None:
-        protected = (
-            set((incumbents.active_sells or {}).keys())
-            | set(incumbents.significant_assets or ())
-            | sticky_ids
-        )
-        blocked_losers = set(losing_tids) - protected
-        if blocked_losers:
-            keep &= ~tids.isin(blocked_losers)
-
-    if "price_m_7d" in df.columns and "price_m_30d" in df.columns:
-        dip_cfg = DESK_PROFILES["evergreen"].selection
-        valid_30d = df["price_m_30d"] > 0
-        valid_7d = df["price_m_7d"] > 0
-        ratio = df["price_m_7d"] / df["price_m_30d"].replace(0, float("nan"))
-        dip_mask = (valid_30d & valid_7d & (ratio < dip_cfg.dip_ratio_7d_30d)) | (
-            valid_30d & (~valid_7d | (ratio < dip_cfg.sticky_dip_ratio_7d_30d))
-        )
-        if tids is not None and sticky_ids:
-            dip_mask &= ~tids.isin(sticky_ids)
-        keep &= ~dip_mask
-
-    return keep

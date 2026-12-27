@@ -11,7 +11,6 @@ from constants import (
     PROPOSALS_DIR,
     TUNABLE_PROFILE_FIELDS
 )
-from services.exclusions import load_active_blacklist
 from services.desk_config import (
     _get_profile_attr,
     _replace_desk_paths_in_source,
@@ -20,9 +19,7 @@ from services.desk_config import (
 )
 from services.ledgers import (
     DeskProfile,
-    IncumbentState,
 )
-from services.market_universe import build_universe_exclusion_mask
 from services.analytics_db import open_analytics_connection
 from services.retrospective.simulator import (
     DESK_ORDER,

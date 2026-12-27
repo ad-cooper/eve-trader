@@ -2,11 +2,13 @@ import importlib.util
 import pandas as pd
 import sqlite3
 from pathlib import Path
+from services.desk import Desk
 from services.strategy_versions import enrich_universe_fundamentals
 from services.sde import (
     get_latest_ledger_targets,
     open_analytics_connection,
 )
+from services.v3_engine import _v3_select_candidates
 from services.analytics_db import publish_readonly_snapshot, record_ledger_history_snapshot
 
 def test_resolve_dynamic_budget_explicit_auto_and_fallback(monkeypatch):
@@ -101,15 +103,14 @@ def test_sde_supply_elasticity_classification(tmp_path):
     assert by_id[803]["supply_class"] == "FARMED_RNG"
     assert by_id[803]["natural_cycle_days"] == 21.0
 
-def test_v2_rejects_ultra_low_volume_high_price_traps():
-    from services.strategy_versions import v2_select_desk_candidates
-
+def test_v3_rejects_ultra_low_volume_high_price_traps():
     df = pd.DataFrame([
         {
             "type_id": 99901,
             "item_name": "Neophite",
             "group_name": "Commodities",
             "category_name": "Commodity",
+            "supply_class": "UNKNOWN",
             "total_history_days": 180,
             "active_days_30d": 7,
             "price_m_180d": 450.0,
@@ -126,6 +127,7 @@ def test_v2_rejects_ultra_low_volume_high_price_traps():
             "item_name": "Imperial Navy Large Armor Repairer",
             "group_name": "Armor Repair Unit",
             "category_name": "Module",
+            "supply_class": "LP_FACTION",
             "total_history_days": 180,
             "active_days_30d": 30,
             "price_m_180d": 265.0,
@@ -136,10 +138,17 @@ def test_v2_rejects_ultra_low_volume_high_price_traps():
             "dump_freq_pct": 42.0,
             "avg_spread_30d": 16.5,
             "daily_turnover_m": 3640.0,
+            "daily_vol_30d": 14.0,
+            "daily_vol_7d": 14.0,
+            "bid_share_30d": 0.45,
+            "hl_spread_7d_pct": 14.0,
+            "spread_shift_7_30": 1.0,
+            "price_cv_14d": 0.05,
+            "price_cv_30d": 0.06,
+            "reversals_30d": 5,
         },
     ])
-    mask = pd.Series(True, index=df.index)
-    cands, _ = v2_select_desk_candidates(df, "tactical", mask, set())
+    cands = _v3_select_candidates(df, Desk(desk_type="tactical"))
     picked_ids = set(cands["type_id"].astype(int))
     assert 99901 not in picked_ids
     assert 99902 in picked_ids
