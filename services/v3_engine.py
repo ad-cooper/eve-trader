@@ -706,7 +706,6 @@ def _v3_allocate_desk_rows(
         ledger_rows=ledger_rows,
         allocated_cap=allocated_cap,
         budget=budget,
-        sticky_kept=0,
         snapshot_time=None,
     )
     return allocated_cap, new_claimed_ids

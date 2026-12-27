@@ -26,7 +26,7 @@ def run_daily_ledger_rebuild(include_imports: bool = True) -> tuple[bool, str | 
     try:
         subprocess.run(["python3", "scripts/sync_market_data.py"], check=False)
         subprocess.run(
-            ["python3", "scripts/generate_ledgers.py", "--desk", "all", "--capital", "auto", "--engine", "v3"],
+            ["python3", "scripts/generate_ledgers.py", "--desk", "all", "--capital", "auto"],
             check=True,
         )
 

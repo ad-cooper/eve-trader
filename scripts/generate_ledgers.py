@@ -25,9 +25,8 @@ from constants import (
     DUCKDB_PATH,
     SQLITE_PATH,
 )
-from services.desk_config import BUDGET_FILL_STOP_RATIO
 from services.esi import resolve_character_equity
-from services.accounting import load_recent_losing_typeids
+from services.strategy_versions import enrich_universe_fundamentals
 from services.v3_engine import (
     v3_load_market_universe,
     v3_run_pipeline
@@ -71,7 +70,7 @@ def main(argv: list[str] | None = None) -> None:
     check_esi_books = args.esi
     df = v3_load_market_universe()
     market_telemetry = None
-    df_enriched = enrich_universe(df, SQLITE_PATH, DUCKDB_PATH)
+    df_enriched = enrich_universe_fundamentals(df, SQLITE_PATH, DUCKDB_PATH)
     target_desks = [d for d in DESK_ORDER if d == args.desk] if args.desk != "all" else list(DESK_ORDER)
     v3_run_pipeline(df_enriched, total_budget, market_telemetry, target_desks, check_esi_books=check_esi_books)
 
