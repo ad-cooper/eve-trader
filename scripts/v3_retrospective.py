@@ -121,9 +121,10 @@ def build_desk_param_grid(
     desk: str,
     base_profiles: dict[str, DeskProfile] = DESK_PROFILES,
 ) -> dict[str, list]:
-    """Builds a bounded search grid anchored on the desk's current profile values."""
+    """Builds a bounded search grid anchored on the desk's current profile & v3 values."""
     cfg = base_profiles[desk]
     p = cfg.pricing
+    v3 = cfg.v3
 
     def _around_float(val: float, mults: tuple[float, ...], low: float, high: float) -> list[float]:
         vals = {round(max(low, min(high, float(val) * m)), 4) for m in (1.0, *mults)}
@@ -135,10 +136,12 @@ def build_desk_param_grid(
 
     if desk == "hold":
         grid: dict[str, list] = {
-            "min_margin": _around_float(cfg.min_margin, (0.75, 1.25), 5.0, 50.0),
-            "max_vwap_ratio_180d": _around_float(cfg.max_vwap_ratio_180d or 0.90, (0.94, 1.05), 0.70, 1.05),
+            "min_margin": _around_float(cfg.min_margin, (0.8, 1.2), 5.0, 50.0),
+            "max_vwap_ratio_180d": _around_float(cfg.max_vwap_ratio_180d or 0.90, (0.95, 1.05), 0.70, 1.05),
             "take_profit_days": _around_int(cfg.take_profit_days, (-1, 2), 0),
             "take_profit_roi": _around_float(cfg.take_profit_roi, (0.75, 1.5), 1.0, 30.0),
+            "v3.hold_buy_p20_ratio": _around_float(v3.hold_buy_p20_ratio, (0.95, 1.04), 0.80, 1.02),
+            "v3.margin_gate_factor": _around_float(v3.margin_gate_factor, (0.92, 1.05), 0.75, 1.05),
         }
         if p and p.sell_vwap180_mult is not None:
             grid["pricing.sell_vwap180_mult"] = _around_float(p.sell_vwap180_mult, (0.96, 1.04), 0.80, 1.15)
@@ -146,24 +149,43 @@ def build_desk_param_grid(
 
     if desk == "tactical":
         grid = {
-            "min_spread_pct": _around_float(cfg.min_spread_pct, (0.75, 1.2), 3.0, 35.0),
-            "min_dump_freq_pct": _around_float(cfg.min_dump_freq_pct, (0.8, 1.4), 0.0, 70.0),
+            "min_spread_pct": _around_float(cfg.min_spread_pct, (0.8, 1.2), 3.0, 35.0),
+            "min_dump_freq_pct": _around_float(cfg.min_dump_freq_pct, (0.8, 1.3), 0.0, 70.0),
             "take_profit_days": _around_int(cfg.take_profit_days, (-1, 1), 0),
-            "take_profit_roi": _around_float(cfg.take_profit_roi, (0.78, 1.33), 1.0, 20.0),
+            "take_profit_roi": _around_float(cfg.take_profit_roi, (0.8, 1.3), 1.0, 20.0),
+            "v3.p20_min_ratio": _around_float(v3.p20_min_ratio, (0.95, 1.05), 0.70, 0.95),
+            "v3.buy_discount_ratio": _around_float(v3.buy_discount_ratio, (0.95, 1.04), 0.75, 0.96),
+            "v3.loss_guard_crash_ratio_7_30": _around_float(v3.loss_guard_crash_ratio_7_30, (0.95, 1.04), 0.75, 0.96),
         }
         if p and p.sell_vwap30_mult is not None:
             grid["pricing.sell_vwap30_mult"] = _around_float(p.sell_vwap30_mult, (0.985, 1.025), 0.98, 1.20)
         return grid
 
     grid = {
-        "min_spread_pct": _around_float(cfg.min_spread_pct, (0.77, 1.2), 3.0, 35.0),
-        "min_turnover_m": _around_float(cfg.min_turnover_m, (0.67, 1.45), 5.0, 250.0),
+        "min_spread_pct": _around_float(cfg.min_spread_pct, (0.8, 1.2), 3.0, 35.0),
+        "min_turnover_m": _around_float(cfg.min_turnover_m, (0.7, 1.4), 5.0, 250.0),
         "max_hold_days": _around_int(cfg.max_hold_days, (-1, 2), 1),
+        "v3.evergreen_faded_7d_ratio": _around_float(v3.evergreen_faded_7d_ratio, (0.92, 1.08), 0.65, 0.95),
+        "v3.evergreen_cv_14d_threshold": _around_float(v3.evergreen_cv_14d_threshold, (0.8, 1.25), 0.08, 0.35),
     }
     if p and p.sell_vwap30_mult is not None:
         grid["pricing.sell_vwap30_mult"] = _around_float(p.sell_vwap30_mult, (0.99, 1.015), 0.99, 1.15)
     return grid
 
+
+def apply_param_overrides(base_cfg: DeskProfile, params: dict[str, object]) -> DeskProfile:
+    cfg = base_cfg
+    for path, val in params.items():
+        parts = path.split(".")
+        if len(parts) == 1:
+            cfg = dataclasses.replace(cfg, **{parts[0]: val})
+        elif parts[0] == "pricing" and cfg.pricing is not None:
+            cfg = dataclasses.replace(cfg, pricing=dataclasses.replace(cfg.pricing, **{parts[1]: val}))
+        elif parts[0] == "selection":
+            cfg = dataclasses.replace(cfg, selection=dataclasses.replace(cfg.selection, **{parts[1]: val}))
+        elif parts[0] == "v3" and hasattr(cfg, "v3") and cfg.v3 is not None:
+            cfg = dataclasses.replace(cfg, v3=dataclasses.replace(cfg.v3, **{parts[1]: val}))
+    return cfg
 
 def apply_param_overrides(base_cfg: DeskProfile, params: dict[str, object]) -> DeskProfile:
     cfg = base_cfg
@@ -825,8 +847,10 @@ def diagnose_rejection_reason_v3(
         if not (s_class in ("LP_FACTION", "FARMED_RNG") or dump_freq >= scfg.non_archetype_min_dump_freq_pct):
             return "V3_ARCHETYPE_FILTERED"
     else:
+        if not s_class in ("FARMED_RNG"):
+            return "HOLD_SUPPLY_NOT_FARMED_RNG"
         ratio_cap = cfg.max_vwap_ratio_180d if cfg.max_vwap_ratio_180d is not None else 0.90
-        inelastic_hold = (p_30d <= (p_180d * ratio_cap)) and s_class in ("FARMED_RNG", "LP_FACTION")
+        inelastic_hold = (p_30d <= (p_180d * ratio_cap))
         deep_mfg_hold = (
             p_30d <= (p_180d * min(scfg.hold_deep_mfg_ratio_cap, ratio_cap - scfg.hold_deep_mfg_ratio_offset))
         ) and (s_class == "MANUFACTURED")
@@ -1033,6 +1057,35 @@ def evaluate_profiles_v3(
     return trade_logs, missed_all, blockers_all
 
 
+def _iter_candidates(
+    grid: dict[str, list],
+    base_params: dict[str, object],
+    max_trials: int,
+    mode: str = "coord",
+) -> list[dict[str, object]]:
+    keys = list(grid.keys())
+    if not keys or max_trials <= 0:
+        return []
+
+    if mode == "coord":
+        trials: list[dict[str, object]] = []
+        seen: set[tuple] = set()
+        for k in keys:
+            for v in grid[k]:
+                cand = {**base_params, k: v}
+                sig = tuple(sorted(cand.items()))
+                if sig not in seen:
+                    seen.add(sig)
+                    trials.append(cand)
+        return trials[:max_trials]
+
+    combos = list(itertools.product(*(grid[k] for k in keys)))
+    if len(combos) > max_trials:
+        step = len(combos) / max_trials
+        combos = [combos[int(i * step)] for i in range(max_trials)]
+    return [dict(zip(keys, combo)) for combo in combos]
+
+
 def optimize_desks_loop_v3(
     snapshots: list[Snapshot],
     budget: float,
@@ -1040,6 +1093,7 @@ def optimize_desks_loop_v3(
     desks: list[str] | None = None,
     grids: dict[str, dict[str, list]] | None = None,
     max_trials_per_desk: int = 40,
+    opt_mode: str = "coord",
     sequential_lock: bool = True,
     use_mtm: bool = False,
     force_desk: str = "",
@@ -1051,11 +1105,6 @@ def optimize_desks_loop_v3(
 
     for desk in target_desks:
         grid = grids.get(desk, {}) if grids else build_desk_param_grid(desk, active_profiles)
-        keys = list(grid.keys())
-        combos = list(itertools.product(*(grid[k] for k in keys))) if keys else [()]
-        if len(combos) > max_trials_per_desk:
-            step = len(combos) / max_trials_per_desk
-            combos = [combos[int(i * step)] for i in range(max_trials_per_desk)]
 
         base_trades, _, _ = evaluate_profiles_v3(
             snapshots, budget, active_profiles,
@@ -1071,8 +1120,14 @@ def optimize_desks_loop_v3(
         best_profile = active_profiles[desk]
         best_metrics = baseline_metrics
 
-        for combo in combos:
-            trial_params = dict(zip(keys, combo))
+        candidates = _iter_candidates(
+            grid=grid,
+            base_params=best_params,
+            max_trials=max_trials_per_desk,
+            mode=opt_mode,
+        )
+
+        for trial_params in candidates:
             trial_profiles = copy.deepcopy(active_profiles)
             trial_profiles[desk] = apply_param_overrides(trial_profiles[desk], trial_params)
 
@@ -1087,7 +1142,7 @@ def optimize_desks_loop_v3(
 
             if metrics["score"] > best_score:
                 best_score = metrics["score"]
-                best_params = trial_params
+                best_params = dict(trial_params)
                 best_profile = trial_profiles[desk]
                 best_metrics = metrics
 
@@ -1300,12 +1355,6 @@ def main() -> None:
         help="Budget ratio assigned to --force-desk (default: 1.0)",
     )
     args = parser.parse_args()
-    if args.write_config:
-        if args.force_desk:
-            print("[!] Skipping --write-config because --force-desk is active.")
-        else:
-            cfg_path = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "services", "desk_config.py"))
-            _maybe_write_desk_config(opt_results, cfg_path)
     active_profiles = _apply_forced_desk_ratio(_resolve_profiles(), args.force_desk, args.force_desk_ratio)
     sde_meta_df = load_sde_item_metadata(SQLITE_PATH)
     con = duckdb.connect(DUCKDB_PATH, read_only=True)

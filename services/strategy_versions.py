@@ -64,7 +64,6 @@ def compute_book_depth_stats(
         "is_thin_lowball": is_thin_lowball,
     }
 
-
 def enrich_universe_fundamentals(
     df: pd.DataFrame,
     sqlite_path: str = "data/latest-sqlite.db",
@@ -72,11 +71,12 @@ def enrich_universe_fundamentals(
 ) -> pd.DataFrame:
     """
     Attaches fundamental supply-elasticity features to the universe DataFrame:
-      - supply_class: 'MANUFACTURED' (fast industrial restock), 'LP_FACTION' (lumpy LP conversion),
-        or 'FARMED_RNG' (inelastic deadspace/abyssal/exploration drops)
-      - natural_cycle_days: intrinsic restock half-life in days (3d / 8d / 21d)
-      - supply_elasticity: normalized [0.25 .. 0.90] score measuring how fast supply responds to shortages
+      - supply_class: 'MANUFACTURED', 'LP_FACTION', 'FARMED_RNG', or 'UNKNOWN'
+      - natural_cycle_days: intrinsic restock half-life in days (3d / 8d / 14d / 18d / 21d)
+      - supply_elasticity: normalized [0.25 .. 0.90] score measuring supply responsiveness
     """
+    _ = duckdb_path  # retained for positional/keyword compatibility with replay callers
+
     out = df.copy()
     if out.empty:
         out["supply_class"] = pd.Series(dtype="object")
@@ -88,96 +88,110 @@ def enrich_universe_fundamentals(
     meta_map: dict[int, int] = {}
 
     if sqlite_path and os.path.exists(sqlite_path):
+        con = None
         try:
             con = sqlite3.connect(sqlite_path)
             tables = {
-                r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
+                r[0]
+                for r in con.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table'"
+                ).fetchall()
             }
             if "industryActivityProducts" in tables:
                 mfg_ids = {
                     int(r[0])
                     for r in con.execute(
-                        "SELECT DISTINCT productTypeID FROM industryActivityProducts WHERE activityID IN (1, 11)"
+                        "SELECT DISTINCT productTypeID "
+                        "FROM industryActivityProducts "
+                        "WHERE activityID IN (1, 11) AND productTypeID IS NOT NULL"
                     ).fetchall()
-                    if r[0] is not None
                 }
             if "invMetaTypes" in tables:
                 meta_map = {
                     int(r[0]): int(r[1])
                     for r in con.execute(
-                        "SELECT typeID, metaGroupID FROM invMetaTypes WHERE metaGroupID IS NOT NULL"
+                        "SELECT typeID, metaGroupID "
+                        "FROM invMetaTypes "
+                        "WHERE typeID IS NOT NULL AND metaGroupID IS NOT NULL"
                     ).fetchall()
-                    if r[0] is not None
                 }
-            con.close()
         except Exception:
-            pass
+            mfg_ids = set()
+            meta_map = {}
+        finally:
+            if con is not None:
+                con.close()
+
+    rng_groups = ("mutaplasmid", "decryptor", "ancient", "sleeper", "talocan", "abyssal")
+    rng_names = (
+        "mutaplasmid",
+        "pith ", "pithum ",
+        "gist ", "gistum ", "gisti ",
+        "core ", "corelum ", "coreli ",
+        "corpus ", "corpum ", "corpii ",
+        "centum ", "centus ", "centii ",
+    )
+    lp_groups = ("cyberimplant", "booster")
+    lp_names = (
+        "imperial navy", "caldari navy", "federation navy", "republic fleet",
+        "dread guristas", "true sansha", "dark blood", "shadow serpentis",
+        "domination", "syndicate", "sisters ",
+    )
+    mfg_categories = {"ship", "module", "charge", "drone", "rig", "structure", "subsystem"}
 
     supply_classes: list[str] = []
     cycle_days_list: list[float] = []
     elasticity_list: list[float] = []
 
-    for _, row in out.iterrows():
-        tid = int(row["type_id"])
-        grp = str(row.get("group_name") or "").lower()
-        cat = str(row.get("category_name") or "").lower()
-        name = str(row.get("item_name") or "").lower()
+    for row in out.itertuples(index=False):
+        tid = int(getattr(row, "type_id"))
+        grp = str(getattr(row, "group_name", "") or "").lower()
+        cat = str(getattr(row, "category_name", "") or "").lower()
+        name = str(getattr(row, "item_name", "") or "").lower()
         mg = meta_map.get(tid)
 
-        is_farmed_rng = (
-            mg in (3, 5, 6)
-            or any(k in grp for k in ("mutaplasmid", "decryptor", "ancient", "sleeper", "talocan", "abyssal"))
-            or any(
-                k in name
-                for k in (
-                    "mutaplasmid",
-                    "pith ",
-                    "pithum ",
-                    "gist ",
-                    "gistum ",
-                    "gisti ",
-                    "core ",
-                    "corelum ",
-                    "coreli ",
-                    "corpus ",
-                    "corpum ",
-                    "corpii ",
-                    "centum ",
-                    "centus ",
-                    "centii ",
-                )
-            )
-        )
-        is_lp_faction = (
-            mg == 4
-            or ("implant" in cat)
-            or any(k in grp for k in ("cyberimplant", "booster"))
-            or any(
-                k in name
-                for k in (
-                    "imperial navy",
-                    "caldari navy",
-                    "federation navy",
-                    "republic fleet",
-                    "dread guristas",
-                    "true sansha",
-                    "dark blood",
-                    "shadow serpentis",
-                    "domination",
-                    "syndicate",
-                    "sisters ",
-                )
-            )
+        has_mfg_bp = tid in mfg_ids
+
+        # Mutaplasmids can carry metaGroupID=15 and industry rows; treat as RNG first
+        is_mutaplasmid = mg == 15 or "mutaplasmid" in grp or "mutaplasmid" in name
+
+        is_core_farmed_rng = (
+            is_mutaplasmid
+            or mg in (3, 5, 6, 14)
+            or any(k in grp for k in rng_groups)
+            or any(k in name for k in rng_names)
         )
 
-        if is_farmed_rng:
+        is_lp_faction = (
+            mg == 4
+            or "implant" in cat
+            or any(k in grp for k in lp_groups)
+            or any(k in name for k in lp_names)
+        )
+
+        # Only count as MANUFACTURED if it has a BP or is an explicit T1/T2 hardware item
+        is_mfg = has_mfg_bp or (cat in mfg_categories and mg in (1, 2))
+
+        is_promoted_farmed_rng = (
+            "filament" in name
+            or "abyssal" in grp
+            or "abyssal" in name
+            or "tag" in grp
+            or name.endswith(" tag")
+            or cat in ("skins", "personalization")
+            or ("strategic cruiser" in grp or "tactical destroyer" in grp or "subsystem" in grp)
+        )
+
+        if is_core_farmed_rng and not (is_lp_faction and not is_mutaplasmid and mg != 6):
             s_class, c_days, elast = "FARMED_RNG", 21.0, 0.25
-        elif is_lp_faction:
+        elif is_lp_faction and not (has_mfg_bp and mg in (1, 2)):
             s_class, c_days, elast = "LP_FACTION", 8.0, 0.55
-        elif tid in mfg_ids or mg in (1, 2) or cat in ("ship", "module", "charge", "drone", "rig", "structure", "subsystem"):
+        elif is_mfg:
             s_class, c_days, elast = "MANUFACTURED", 3.0, 0.90
+        elif is_promoted_farmed_rng:
+            s_class, c_days, elast = "FARMED_RNG", 18.0, 0.28
         else:
-            s_class, c_days, elast = "FARMED_RNG", 14.0, 0.30
+            s_class, c_days, elast = "UNKNOWN", 14.0, 0.30
 
         supply_classes.append(s_class)
         cycle_days_list.append(c_days)
@@ -187,7 +201,6 @@ def enrich_universe_fundamentals(
     out["natural_cycle_days"] = cycle_days_list
     out["supply_elasticity"] = elasticity_list
     return out
-
 
 def v2_evaluate_sell_collision(
     desk: str,

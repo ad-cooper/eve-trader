@@ -19,159 +19,150 @@ from services.market_universe import (
     build_market_universe_query,  
 )
 
+def _v3_cfg(desk_type: str):
+    return Desk.get_desk_profile(desk_type).v3
+
+
 def _v3_risk_scaled_qty(row: pd.Series, base_qty: int, desk_type: str) -> int:
     if base_qty <= 1:
         return base_qty
+    v3 = _v3_cfg(desk_type)
     cv_14d = float(row.get("price_cv_14d") or 0.0)
     vol_7d = float(row.get("daily_vol_7d") or 0.0)
     vol_30d = float(row.get("daily_vol_30d") or 0.0)
 
     scale = 1.0
-    if cv_14d > 0.12:
-        scale *= max(0.40, 1.0 - (cv_14d - 0.12) * 3.0)
-    if vol_30d > 0.0 and vol_7d > 0.0 and (vol_7d / vol_30d) < 0.75:
-        scale *= 0.65
-
-    if desk_type == "evergreen" and cv_14d > 0.15:
-        scale *= 0.60
+    if cv_14d > v3.risk_cv_14d_threshold:
+        scale *= max(
+            v3.risk_cv_min_scale,
+            1.0 - (cv_14d - v3.risk_cv_14d_threshold) * v3.risk_cv_14d_slope,
+        )
+    if vol_30d > 0.0 and vol_7d > 0.0 and (vol_7d / vol_30d) < v3.risk_vol_ratio_floor:
+        scale *= v3.risk_vol_drop_scale
+    if desk_type == "evergreen" and cv_14d > v3.evergreen_cv_14d_threshold:
+        scale *= v3.evergreen_cv_drop_scale
 
     return max(1, int(math.floor(base_qty * scale)))
 
 def passes_tactical_loss_guard(row: pd.Series) -> bool:
-    """
-    Filters out Tactical candidates with sharp recent price breakdown or
-    erratic spread/price instability that lead to severe TIME_STOP losses.
-    """
+    v3 = _v3_cfg("tactical")
     vwap_7d = float(row.get("price_m_7d") or 0.0)
     vwap_30d = float(row.get("price_m_30d") or 0.0)
     price_cv_14d = float(row.get("price_cv_14d") or 0.0)
     spread_shift = float(row.get("spread_shift_7_30") or 1.0)
 
-    if vwap_7d > 0.0 and vwap_30d > 0.0:
-        # Avoid items already down >12% on 7d VWAP vs 30d VWAP (falling knife risk)
-        if (vwap_7d / vwap_30d) < 0.88:
-            return False
-
-    # Avoid extreme 14d price instability or sudden spread blowouts
-    if price_cv_14d > 0.18 or spread_shift > 1.60:
+    if vwap_7d > 0.0 and vwap_30d > 0.0 and (vwap_7d / vwap_30d) < v3.loss_guard_crash_ratio_7_30:
         return False
-
-    return True
+    return price_cv_14d <= v3.loss_guard_max_cv_14d and spread_shift <= v3.loss_guard_max_spread_shift
 
 def passes_desk_swing_and_spread(row: pd.Series, desk_type: str) -> bool:
-    """
-    Uses daily high-low spread shifts, price dispersion (CV), and 30d reversals
-    to align candidate selection with each desk's behavioral thesis.
-    """
+    v3 = _v3_cfg(desk_type)
     spread_7d = float(row.get("hl_spread_7d_pct") or 0.0)
     spread_shift = float(row.get("spread_shift_7_30") or 1.0)
     cv_14d = float(row.get("price_cv_14d") or 0.0)
     cv_30d = float(row.get("price_cv_30d") or 0.0)
     reversals_30d = int(row.get("reversals_30d") or 0)
 
-    if desk_type == "evergreen":
-        # Steady price over recent/30d windows and no sudden spread blowout
-        return (cv_14d <= 0.15) and (cv_30d <= 0.20) and (spread_shift <= 1.35)
-    if desk_type == "tactical":
-        # Active 7d spread room without severe spread collapse
-        return (spread_7d >= 3.0) and (spread_shift >= 0.80)
-    # Hold: shows cyclical reversals over 30d without an extreme spread blowout
-    return (reversals_30d >= 4) and (spread_shift <= 1.75)
+    if spread_7d < v3.swing_min_spread_7d_pct:
+        return False
+    if spread_shift < v3.swing_min_spread_shift or spread_shift > v3.swing_max_spread_shift:
+        return False
+    if v3.swing_max_cv_14d is not None and cv_14d > v3.swing_max_cv_14d:
+        return False
+    if v3.swing_max_cv_30d is not None and cv_30d > v3.swing_max_cv_30d:
+        return False
+    return reversals_30d >= v3.swing_min_reversals_30d
 
 def resolve_tempered_target_sell(
     vwap_30d: float,
     vwap_7d: float,
     lowest_ask: float | None = None,
-    faded_7d_ratio: float = 0.85,
-    max_ask_overshoot: float = 1.10,
+    faded_7d_ratio: float | None = None,
+    max_ask_overshoot: float | None = None,
+    blend_weight_7d: float | None = None,
+    desk_type: str = "tactical",
 ) -> float:
-    """
-    Prevents `target_sell` from staying anchored to an older 30d VWAP when recent
-    7d pricing has already slid lower, or from sitting far above a live lowest_ask.
-    """
+    v3 = _v3_cfg(desk_type)
+    faded_ratio = v3.tempered_faded_7d_ratio if faded_7d_ratio is None else faded_7d_ratio
+    ask_overshoot = v3.tempered_max_ask_overshoot if max_ask_overshoot is None else max_ask_overshoot
+    w_7d = v3.tempered_7d_blend_weight if blend_weight_7d is None else blend_weight_7d
+    w_7d = max(0.0, min(1.0, float(w_7d)))
+
     sell = float(vwap_30d or 0.0)
     recent_7d = float(vwap_7d or 0.0)
     ask = float(lowest_ask or 0.0)
 
-    if sell > 0 and recent_7d > 0 and recent_7d <= sell * faded_7d_ratio:
-        # Blend heavily toward the faded 7d regime rather than full stale 30d VWAP
-        sell = 0.75 * recent_7d + 0.25 * sell
+    if sell > 0 and recent_7d > 0 and recent_7d <= sell * faded_ratio:
+        sell = (w_7d * recent_7d) + ((1.0 - w_7d) * sell)
     elif sell <= 0 and recent_7d > 0:
         sell = recent_7d
 
-    if sell > 0 and ask > 0 and sell > ask * max_ask_overshoot:
-        sell = ask * max_ask_overshoot
+    if sell > 0 and ask > 0 and sell > ask * ask_overshoot:
+        sell = ask * ask_overshoot
 
     return sell
 
 def calc_capturable_qty(row: pd.Series, desk_type: str) -> int:
-    """
-    Estimates capturable quantity from 30d daily volume, adjusted for whether
-    daily averages sit closer to the low/bid side (`bid_share_30d`) or high/ask side,
-    and tempered if recent 7d volume has slowed.
-    """
+    v3 = _v3_cfg(desk_type)
     daily_vol_30d = float(row.get("daily_vol_30d") or 0.0)
     daily_vol_7d = float(row.get("daily_vol_7d") or 0.0)
     bid_share = float(row.get("bid_share_30d") or 0.5)
 
-    # When `average` sits near `highest` (low bid_share), less volume is trading
-    # near the low/bid side, so reduce effective volume modestly.
-    side_factor = max(0.35, min(1.25, 0.5 + bid_share))
-
+    side_factor = max(
+        v3.capturable_side_min,
+        min(v3.capturable_side_max, v3.capturable_side_offset + bid_share),
+    )
     effective_vol = daily_vol_30d
     if desk_type in {"tactical", "evergreen"} and not math.isnan(daily_vol_7d) and daily_vol_7d > 0.0:
-        # Avoid sizing off a 30d average if the last 7d is noticeably quieter
-        effective_vol = min(daily_vol_30d, max(daily_vol_7d, daily_vol_30d * 0.6))
+        effective_vol = min(daily_vol_30d, max(daily_vol_7d, daily_vol_30d * v3.capturable_7d_floor_ratio))
 
-    return max(1, int(math.floor(effective_vol * 0.25 * side_factor)))
+    return max(1, int(math.floor(effective_vol * v3.capturable_vol_factor * side_factor)))
 
 def detect_volume_spike_7d(
     row: pd.Series,
-    spike_threshold: float = 1.5,
+    spike_threshold: float | None = None,
+    desk_type: str = "tactical",
 ) -> tuple[float, bool]:
-    """
-    Compares 7-day average daily volume against 30-day average daily volume.
-    Returns (spike_ratio, is_spike).
-    """
+    threshold = _v3_cfg(desk_type).spike_ratio_threshold if spike_threshold is None else spike_threshold
     vol_7d = float(row.get("daily_vol_7d") or 0.0)
     vol_30d = float(row.get("daily_vol_30d") or 0.0)
-
     if math.isnan(vol_7d) or math.isnan(vol_30d) or vol_30d <= 0.0:
         return 1.0, False
-
     spike_ratio = vol_7d / vol_30d
-    is_spike = spike_ratio >= spike_threshold
-    return round(spike_ratio, 3), is_spike
+    return round(spike_ratio, 3), spike_ratio >= threshold
 
 def detect_volume_drop_7d(
     row: pd.Series,
-    drop_threshold: float = 0.6,
+    drop_threshold: float | None = None,
+    desk_type: str = "tactical",
 ) -> tuple[float, bool]:
-    """
-    Compares 7-day average daily volume against 30-day average daily volume.
-    Returns (spike_ratio, is_fading) where `is_fading` is True when 7d volume
-    is noticeably below the 30d average (e.g., <= 0.60x).
-    """
-    spike_ratio, _ = detect_volume_spike_7d(row)
+    threshold = _v3_cfg(desk_type).volume_drop_threshold if drop_threshold is None else drop_threshold
+    spike_ratio, _ = detect_volume_spike_7d(row, desk_type=desk_type)
     vol_30d = float(row.get("daily_vol_30d") or 0.0)
     if math.isnan(vol_30d) or vol_30d <= 0.0:
         return spike_ratio, False
-    return spike_ratio, spike_ratio <= drop_threshold
+    return spike_ratio, spike_ratio <= threshold
 
 def is_volume_driven_low(
     row: pd.Series,
-    spike_threshold: float = 1.5,
-    max_price_ratio_7_30: float = 0.90,
+    spike_threshold: float | None = None,
+    max_price_ratio_7_30: float | None = None,
+    desk_type: str = "tactical",
 ) -> bool:
-    """
-    True when 7d volume is elevated relative to 30d while recent 7d price
-    is trading noticeably below the 30d average (supply wave / lower regime).
-    """
-    spike_ratio, is_spike = detect_volume_spike_7d(row, spike_threshold=spike_threshold)
-    _ = spike_ratio
+    v3 = _v3_cfg(desk_type)
+    price_cap = (
+        v3.volume_low_max_price_ratio_7_30
+        if max_price_ratio_7_30 is None
+        else max_price_ratio_7_30
+    )
+    _, is_spike = detect_volume_spike_7d(
+        row,
+        spike_threshold=spike_threshold,
+        desk_type=desk_type,
+    )
     if not is_spike:
         return False
-    return price_ratio_7d_vs_30d(row) <= max_price_ratio_7_30
+    return price_ratio_7d_vs_30d(row) <= price_cap
 
 def has_min_active_days(row: pd.Series, min_days: int) -> bool:
     return float(row.get("active_days_30d") or 0) >= min_days
@@ -185,12 +176,12 @@ def has_min_spread_vol(row: pd.Series, min_score: float) -> bool:
     return (spread_pct * daily_vol) >= min_score
 
 def passes_desk_basic_checks(row: pd.Series, desk_type: str) -> bool:
-    if desk_type == "evergreen":
-        return has_min_active_days(row, 20) and has_min_spread_vol(row, 75.0)
-    if desk_type == "tactical":
-        return has_min_active_days(row, 15) and has_min_spread_vol(row, 25.0)
-    # hold: multi-day/week horizon relies on activity and volume rather than tight spread
-    return has_min_active_days(row, 10) and (float(row.get("daily_vol_30d") or 0) > 0)
+    v3 = _v3_cfg(desk_type)
+    if not has_min_active_days(row, v3.min_active_days_30d):
+        return False
+    if v3.min_spread_vol_score > 0:
+        return has_min_spread_vol(row, v3.min_spread_vol_score)
+    return float(row.get("daily_vol_30d") or 0) > 0
 
 def price_ratio_7d_vs_30d(row: pd.Series) -> float:
     """Returns 7d VWAP / 30d VWAP, or 1.0 if 30d VWAP is missing/zero."""
@@ -211,14 +202,16 @@ def price_ratio_30d_vs_180d(row: pd.Series) -> float:
 
 
 def passes_desk_price_trend(row: pd.Series, desk_type: str) -> bool:
+    v3 = _v3_cfg(desk_type)
     r_7_30 = price_ratio_7d_vs_30d(row)
     r_30_180 = price_ratio_30d_vs_180d(row)
-
-    if desk_type == "evergreen":
-        return 0.85 <= r_7_30 <= 1.35
-    if desk_type == "tactical":
-        return r_7_30 >= 0.75
-    return r_30_180 <= 0.90 and r_7_30 >= 0.75
+    if r_7_30 < v3.price_ratio_7_30_min:
+        return False
+    if v3.price_ratio_7_30_max is not None and r_7_30 > v3.price_ratio_7_30_max:
+        return False
+    if v3.price_ratio_30_180_max is not None and r_30_180 > v3.price_ratio_30_180_max:
+        return False
+    return True
 
 
 def dip_room_above_p20(row: pd.Series) -> float:
@@ -234,46 +227,45 @@ def dip_room_above_p20(row: pd.Series) -> float:
 
 
 def passes_desk_range_position(row: pd.Series, desk_type: str) -> bool:
-    room = dip_room_above_p20(row)
-    if desk_type == "evergreen":
-        return room <= 0.45
-    if desk_type == "tactical":
-        return room <= 0.60
-    return room <= 0.50
+    return dip_room_above_p20(row) <= _v3_cfg(desk_type).max_dip_room_p20
 
 
 def passes_desk_flow_pressure(row: pd.Series, desk_type: str) -> bool:
+    v3 = _v3_cfg(desk_type)
     dump_freq = float(row.get("dump_freq_pct") or 0)
     bid_share = float(row.get("bid_share_30d") or 0)
-
-    if desk_type == "evergreen":
-        return dump_freq <= 25.0 and bid_share >= 0.20
-    if desk_type == "tactical":
-        return dump_freq >= 5.0 and bid_share >= 0.20
-    return bid_share >= 0.15
+    if bid_share < v3.min_flow_bid_share_30d:
+        return False
+    if v3.min_flow_dump_freq_pct is not None and dump_freq < v3.min_flow_dump_freq_pct:
+        return False
+    if v3.max_flow_dump_freq_pct is not None and dump_freq > v3.max_flow_dump_freq_pct:
+        return False
+    return True
 
 
 def passes_desk_liquidity_history(row: pd.Series, desk_type: str) -> bool:
+    v3 = _v3_cfg(desk_type)
     turnover_m = float(row.get("daily_turnover_m") or 0)
     history_days = float(row.get("total_history_days") or 0)
+    return turnover_m >= v3.min_liquidity_turnover_m and history_days >= v3.min_liquidity_history_days
 
-    if desk_type == "evergreen":
-        return turnover_m >= 5.0 and history_days >= 30
-    if desk_type == "tactical":
-        return turnover_m >= 2.0 and history_days >= 20
-    return turnover_m >= 1.0 and history_days >= 30
-
-def passes_desk_recent_flow(row: pd.Series, desk_type: str, min_ratio: float = 0.6) -> bool:
+def passes_desk_recent_flow(
+    row: pd.Series,
+    desk_type: str,
+    min_ratio: float | None = None,
+) -> bool:
     """
     Optional check to screen out items whose 7d volume has dropped sharply
     relative to their 30d baseline.
     """
-    spike_ratio, is_fading = detect_volume_drop_7d(row, drop_threshold=min_ratio)
-    _ = spike_ratio
-    if desk_type == "tactical":
-        return not is_fading
-    return True
-
+    threshold = _v3_cfg(desk_type).recent_flow_min_ratio if min_ratio is None else min_ratio
+    _, is_fading = detect_volume_drop_7d(
+        row,
+        drop_threshold=threshold,
+        desk_type=desk_type,
+    )
+    return not is_fading if desk_type == "tactical" else True
+    
 def _passes_all_desk_fundamental_checks(row: pd.Series, desk_type: str) -> bool:
     return (
         passes_desk_basic_checks(row, desk_type)
@@ -283,6 +275,7 @@ def _passes_all_desk_fundamental_checks(row: pd.Series, desk_type: str) -> bool:
         and passes_desk_range_position(row, desk_type)
         and passes_desk_flow_pressure(row, desk_type)
         and passes_desk_recent_flow(row, desk_type)
+        and (desk_type != "hold" or str(row.get("supply_class") or "").upper() == "FARMED_RNG")
         and (desk_type != "tactical" or passes_tactical_loss_guard(row))
     )
 
@@ -344,6 +337,45 @@ def _print_desk_ledger(
     if check_esi_books:
         _print_esi_book_audit(desk_name, ledger_rows, daily_vol_map=daily_vol_map)
 
+def compute_hold_dip_ranking(df: pd.DataFrame) -> pd.DataFrame:
+    """
+    Computes bounded percentile and z-score dip metrics for HOLD candidates.
+    Higher `hold_dip_score` means deeper/more unusual discount vs. 180d VWAP
+    and 30d floor without letting single-item outliers blow up ranking.
+    """
+    out = df.copy()
+    p30 = pd.to_numeric(out.get("price_m_30d"), errors="coerce")
+    p180 = pd.to_numeric(out.get("price_m_180d"), errors="coerce").replace(0, float("nan"))
+    p20 = pd.to_numeric(out.get("p20_low_m_30d"), errors="coerce")
+
+    ratio_180 = (p30 / p180).replace([float("inf"), float("-inf")], float("nan"))
+    discount_pct = (1.0 - ratio_180).clip(lower=-0.5, upper=0.9)
+
+    # Empirical percentile rank (0..1): lower ratio_180 => higher dip percentile
+    if len(ratio_180.dropna()) >= 2:
+        dip_pctile = 1.0 - ratio_180.rank(pct=True, method="average")
+    else:
+        dip_pctile = pd.Series(0.5, index=out.index)
+
+    # Robust z-score using MAD/std fallback so extreme wicks don't dominate
+    mean_r = ratio_180.mean()
+    std_r = ratio_180.std(ddof=0)
+    if pd.notna(std_r) and std_r > 1e-9:
+        dip_z = ((mean_r - ratio_180) / std_r).clip(-3.0, 3.0)
+    else:
+        dip_z = pd.Series(0.0, index=out.index)
+
+    floor_cushion = ((p30 - p20) / p30.replace(0, float("nan"))).fillna(0.0).clip(-0.5, 0.5)
+
+    out["hold_dip_pctile"] = dip_pctile.fillna(0.5)
+    out["hold_dip_z"] = dip_z.fillna(0.0)
+    out["hold_dip_score"] = (
+        (0.55 * out["hold_dip_pctile"])
+        + (0.35 * ((out["hold_dip_z"] + 3.0) / 6.0))
+        + (0.10 * (0.5 - floor_cushion).clip(0.0, 1.0))
+        + (discount_pct.fillna(0.0).clip(0.0, 0.5) * 0.25)
+    )
+    return out
 
 def _v3_score_candidates(
     candidates: pd.DataFrame,
@@ -371,12 +403,19 @@ def _v3_score_candidates(
         )
         inelastic_bonus = 1.0 + (1.0 - scored["supply_elasticity"])
         rebound_mult = 1.0 + (reversals * 0.03)
-        scored["upside_pct"] = (
+        base_upside = (
             raw_upside
             * inelastic_bonus
             * rebound_mult
             * (1.0 + scored["daily_turnover_m"].clip(lower=0.0).map(math.log1p))
         )
+        ranked = compute_hold_dip_ranking(scored)
+        # Bounded multiplier [0.80, 1.30] so percentile/z-score refines order without breaking upside_pct
+        dip_mult = (0.80 + 0.50 * ranked["hold_dip_score"]).clip(0.80, 1.30)
+        scored["hold_dip_pctile"] = ranked["hold_dip_pctile"]
+        scored["hold_dip_z"] = ranked["hold_dip_z"]
+        scored["hold_dip_score"] = ranked["hold_dip_score"]
+        scored["upside_pct"] = base_upside * dip_mult
     elif desk_type == "tactical":
         spread_mult = (0.85 + 0.15 * spread_shift).clip(0.75, 1.25)
         scored["swing_score"] = (
@@ -480,14 +519,15 @@ def get_desk_candidate_counts(
     print("Candidate counts:", ", ".join(f"{k}={v}" for k, v in counts.items()))
     return counts
 
-TACTICAL_P20_MIN_RATIO = 0.82
-TACTICAL_BUY_DISCOUNT_RATIO = 0.86
-TACTICAL_DUMP_BUY_DISCOUNT_RATIO = 0.85
-
-
-def _tactical_buy_floor(row: pd.Series, anchor_price: float) -> float:
+def _tactical_buy_floor(
+    row: pd.Series,
+    anchor_price: float,
+    cfg: DeskProfile | None = None,
+) -> float:
+    profile = cfg or Desk.get_desk_profile("tactical")
+    v3 = profile.v3
     min_low_14d = float(row.get("min_low_m_14d") or 0.0) * 1e6
-    ratio_floor = anchor_price * TACTICAL_P20_MIN_RATIO
+    ratio_floor = anchor_price * float(v3.p20_min_ratio)
     if min_low_14d > 0.0:
         return max(min_low_14d, ratio_floor)
     return ratio_floor
@@ -496,7 +536,11 @@ def _v3_price_candidate(
     row: pd.Series,
     desk: Desk,
     lowest_ask: float | None = None,
+    profile: DeskProfile | None = None,
 ) -> dict | None:
+    cfg = profile or Desk.get_desk_profile(desk.desk_type)
+    v3 = cfg.v3
+
     vwap_30d = float(row.get("price_m_30d") or 0.0) * 1e6
     vwap_7d = float(row.get("price_m_7d") or 0.0) * 1e6
     p20_low = float(row.get("p20_low_m_30d") or 0.0) * 1e6
@@ -512,19 +556,19 @@ def _v3_price_candidate(
 
     if desk.desk_type == "tactical":
         base_7d = vwap_7d if vwap_7d > 0 else vwap_30d
-        min_low_14d = float(row.get("min_low_m_14d") or 0.0) * 1e6
-        p20_floor = max(min_low_14d, base_7d * TACTICAL_P20_MIN_RATIO)
+        p20_floor = _tactical_buy_floor(row, base_7d, cfg=cfg)
 
-        if is_volume_driven_low(row) and vwap_7d > 0:
+        if is_volume_driven_low(row, desk_type="tactical") and vwap_7d > 0:
             target_sell = vwap_7d
-            buy_cap = vwap_7d * TACTICAL_DUMP_BUY_DISCOUNT_RATIO
+            buy_cap = vwap_7d * float(v3.dump_buy_discount_ratio)
         else:
             target_sell = resolve_tempered_target_sell(
                 vwap_30d=base_7d,
                 vwap_7d=vwap_7d,
                 lowest_ask=row_ask,
+                desk_type="tactical",
             )
-            buy_cap = base_7d * TACTICAL_BUY_DISCOUNT_RATIO
+            buy_cap = base_7d * float(v3.buy_discount_ratio)
 
         if p20_low > 0.0 and p20_low >= p20_floor:
             target_buy = min(p20_low, buy_cap)
@@ -533,29 +577,37 @@ def _v3_price_candidate(
 
     elif desk.desk_type == "hold":
         anchor_buy = vwap_7d if vwap_7d > 0 else vwap_30d
-        target_buy = min(p20_low, anchor_buy * 0.92) if p20_low > 0 else (anchor_buy * 0.90)
+        target_buy = (
+            min(p20_low, anchor_buy * v3.hold_buy_p20_ratio)
+            if p20_low > 0
+            else (anchor_buy * v3.hold_buy_fallback_ratio)
+        )
         target_sell = resolve_tempered_target_sell(
             vwap_30d=vwap_30d,
             vwap_7d=vwap_7d,
             lowest_ask=row_ask,
+            desk_type="hold",
         )
     else:
         anchor_buy = vwap_7d if vwap_7d > 0 else vwap_30d
-        target_buy = min(p20_low, anchor_buy * 0.92) if p20_low > 0 else (anchor_buy * 0.90)
+        target_buy = (
+            min(p20_low, anchor_buy * v3.evergreen_buy_p20_ratio)
+            if p20_low > 0
+            else (anchor_buy * v3.evergreen_buy_fallback_ratio)
+        )
         target_sell = resolve_tempered_target_sell(
             vwap_30d=vwap_30d,
             vwap_7d=vwap_7d,
             lowest_ask=row_ask,
-            faded_7d_ratio=0.80,
-            max_ask_overshoot=1.15,
+            faded_7d_ratio=v3.evergreen_faded_7d_ratio,
+            max_ask_overshoot=v3.evergreen_max_ask_overshoot,
+            desk_type="evergreen",
         )
 
     if target_buy <= 0 or target_sell <= target_buy:
         return None
-    # If 7d VWAP is >15% above 30d VWAP (recent spike),
-    # discount target_buy a bit more so you don't buy at a fresh peak before a fade.
-    if vwap_30d > 0 and vwap_7d > 0 and (vwap_7d / vwap_30d) > 1.15:
-        target_buy *= 0.92
+    if vwap_30d > 0 and vwap_7d > 0 and (vwap_7d / vwap_30d) > v3.spike_fade_ratio_7_30:
+        target_buy *= v3.spike_fade_buy_mult
     cost_unit = calc_unit_cost(target_buy)
     proceeds_unit = calc_net_proceeds(target_sell)
     net_profit_unit = proceeds_unit - cost_unit
@@ -568,9 +620,6 @@ def _v3_price_candidate(
         "net_profit_unit": net_profit_unit,
         "net_margin": net_margin,
     }
-REALIZED_PROFIT_FACTOR = 0.50
-MARGIN_GATE_FACTOR = 0.92  # set to 1.0 to gate purely on unhaircut net_margin
-
 
 def _v3_size_line_with_reason(
     row: pd.Series,
@@ -587,8 +636,8 @@ def _v3_size_line_with_reason(
     net_profit_unit = pricing["net_profit_unit"]
     net_margin = pricing["net_margin"]
 
-    realized_profit_unit = net_profit_unit * REALIZED_PROFIT_FACTOR
-    effective_margin_for_gate = net_margin * MARGIN_GATE_FACTOR
+    realized_profit_unit = net_profit_unit * cfg.v3.realized_profit_factor
+    effective_margin_for_gate = net_margin * cfg.v3.margin_gate_factor
 
     if net_profit_unit <= 0 or effective_margin_for_gate < float(cfg.min_margin):
         return None, "margin"
