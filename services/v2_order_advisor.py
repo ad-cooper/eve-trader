@@ -470,15 +470,6 @@ def annotate_desk_items(items: list, desk_type: str, market_prices: dict, buys: 
                     item["action_code"] = "UNPLACED"
                     item["action_text"] = "READY TO PLACE"
 
-    if desk_type == "hold":
-        active_items = [it for it in items if it.get("char_status") != "UNPLACED"]
-        unplaced_prime = [
-            it for it in items
-            if it.get("char_status") == "UNPLACED" and it.get("action_code") == "PRIME_DIP"
-        ]
-        unplaced_prime.sort(key=lambda x: -x.get("profit", 0.0))
-        return active_items + unplaced_prime[: lcfg.hold_prime_dip_limit]
-
     return items
 
 def _inject_orphaned_buys(eg: list, tac: list, hld: list, buys: dict, market_prices: dict):
