@@ -171,7 +171,7 @@ def start_background_scheduler() -> None:
     if os.getenv("PYTEST_CURRENT_TEST"):
         return
     threading.Thread(target=_initial_startup_warmup, daemon=True).start()
-    scheduler.add_job(run_ledger_job, trigger="cron", hour=11, minute=30, id="daily_ledgers")
+    scheduler.add_job(run_ledger_job, trigger="cron", hour=11, minute=30, id="daily_ledgers",max_instances=1,coalesce=True)
     scheduler.add_job(
         poll_active_orders,
         trigger="interval",
@@ -180,8 +180,8 @@ def start_background_scheduler() -> None:
         max_instances=1,
         coalesce=True,
     )
-    scheduler.add_job(calculate_performance, trigger="interval", minutes=15, id="calc_perf")
-    scheduler.add_job(update_ledger_market_prices, trigger="interval", minutes=3, id="poll_market_prices")
+    scheduler.add_job(calculate_performance, trigger="interval", minutes=15, id="calc_perf",max_instances=1,coalesce=True)
+    scheduler.add_job(update_ledger_market_prices, trigger="interval", minutes=3, id="poll_market_prices",max_instances=1,coalesce=True)
     scheduler.add_job(
         refresh_import_opportunities_job,
         trigger="interval",
