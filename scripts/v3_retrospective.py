@@ -42,18 +42,13 @@ from services.accounting import (
 )
 from services.desk import Desk
 from services.desk_config import (
-    BUDGET_FILL_STOP_RATIO,
     DESK_PROFILES,
     DeskProfile,
-    UNIVERSE_QUERY_CONFIG,
     _replace_desk_paths_in_source,
 )
 from services.strategy_versions import enrich_universe_fundamentals
 from services.v3_engine import (
     _v3_price_candidate,
-    _v3_select_candidates,
-    _v3_size_line_with_reason,
-    detect_volume_spike_7d,
     passes_desk_basic_checks,
     passes_desk_flow_pressure,
     passes_desk_liquidity_history,
@@ -61,7 +56,8 @@ from services.v3_engine import (
     passes_desk_range_position,
     passes_desk_recent_flow,
     passes_desk_swing_and_spread,
-    passes_tactical_loss_guard,
+    v3_load_market_universe,
+    v3_run_pipeline,
 )
 
 Snapshot = tuple[str, pd.DataFrame, dict[int, list[dict]]]
@@ -398,52 +394,6 @@ def summarize_replay_statuses(trades: list[dict]) -> dict[str, float | int]:
     }
 
 
-def first_v3_blocker(row: pd.Series, desk_name: str, cfg, scfg) -> str:
-    """Returns the first v3 selection or sizing gate that rejects `row` on `desk_name`."""
-    s_class = str(row.get("supply_class") or "UNKNOWN")
-    turnover_m = float(row.get("daily_turnover_m") or 0.0)
-    dump_freq = float(row.get("dump_freq_pct") or 0.0)
-    p_30d = float(row.get("price_m_30d") or 0.0)
-    p_180d = float(row.get("price_m_180d") or 0.0)
-    price_val = float(row.get(cfg.price_col) or 0.0)
-
-    if not (cfg.min_price_m <= price_val <= cfg.max_price_m):
-        return "price_range"
-
-    if desk_name == "evergreen":
-        arch_ok = (s_class == "MANUFACTURED") or (turnover_m >= scfg.turnover_archetype_floor_m)
-    elif desk_name == "tactical":
-        arch_ok = (s_class in ("LP_FACTION", "FARMED_RNG")) or (dump_freq >= scfg.non_archetype_min_dump_freq_pct)
-    else:
-        ratio_cap = cfg.max_vwap_ratio_180d if cfg.max_vwap_ratio_180d is not None else 0.90
-        inelastic_hold = (p_30d <= (p_180d * ratio_cap)) and (s_class in ("FARMED_RNG", "LP_FACTION"))
-        deep_mfg_hold = (
-            p_30d <= (p_180d * min(scfg.hold_deep_mfg_ratio_cap, ratio_cap - scfg.hold_deep_mfg_ratio_offset))
-        ) and (s_class == "MANUFACTURED")
-        arch_ok = inelastic_hold or deep_mfg_hold
-
-    if not arch_ok:
-        return "archetype"
-    if not passes_desk_basic_checks(row, desk_name):
-        return "basic"
-    if not passes_desk_price_trend(row, desk_name):
-        return "trend"
-    if not passes_desk_range_position(row, desk_name):
-        return "range"
-    if not passes_desk_flow_pressure(row, desk_name):
-        return "flow_pressure"
-    if not passes_desk_liquidity_history(row, desk_name):
-        return "liquidity_history"
-    if not passes_desk_recent_flow(row, desk_name):
-        return "recent_flow"
-    if not passes_desk_swing_and_spread(row, desk_name):
-        return "swing_and_spread"
-    if desk_name == "tactical" and not passes_tactical_loss_guard(row):
-        return "tactical_loss_guard"
-
-    return "passed_filters"
-
-
 def load_sde_item_metadata(sqlite_path: str = SQLITE_PATH) -> pd.DataFrame:
     """Loads published marketable item metadata from SDE SQLite once for fast point-in-time joins."""
     if not sqlite_path or not os.path.exists(sqlite_path):
@@ -469,207 +419,6 @@ def load_sde_item_metadata(sqlite_path: str = SQLITE_PATH) -> pd.DataFrame:
     df_meta = pd.read_sql_query(query, con)
     con.close()
     return df_meta
-
-
-def build_v3_point_in_time_universe(
-    con: duckdb.DuckDBPyConnection,
-    as_of_date: datetime.date | str,
-    sde_meta_df: pd.DataFrame,
-    qcfg=UNIVERSE_QUERY_CONFIG,
-) -> pd.DataFrame:
-    """Computes `v3` base metrics plus swing/spread stability metrics strictly on or before `as_of_date`."""
-    date_str = str(as_of_date)[:10]
-    lookback_days = max(int(qcfg.history_lookback_days), 60)
-
-    bid_share_expr = (
-        f"CASE WHEN h.highest > h.lowest "
-        f"THEN LEAST({qcfg.bid_share_max}, GREATEST({qcfg.bid_share_min}, "
-        f"(h.highest - LEAST(GREATEST(h.average, h.lowest), h.highest)) / (h.highest - h.lowest))) "
-        f"ELSE {qcfg.bid_share_fallback} END"
-    )
-    dump_cond_expr = (
-        f"(h.average - h.lowest) / NULLIF(h.average, 0) >= {qcfg.dump_drop_threshold} "
-        f"AND ("
-        f"CASE WHEN h.highest > h.lowest "
-        f"THEN (h.highest - LEAST(GREATEST(h.average, h.lowest), h.highest)) / (h.highest - h.lowest) "
-        f"ELSE {qcfg.bid_share_fallback} END"
-        f") >= {qcfg.dump_min_bid_share}"
-    )
-
-    query = f"""
-    WITH ref AS (
-        SELECT CAST('{date_str}' AS DATE) AS cutoff
-    ),
-    metrics_180d AS (
-        SELECT
-            h.type_id,
-            COUNT(*) AS total_history_days,
-            MAX(h.average) AS high_180d,
-            SUM(h.average * h.volume) / NULLIF(SUM(h.volume), 0) AS vwap_180d
-        FROM forge_market_history h, ref
-        WHERE h.date > ref.cutoff - INTERVAL {int(qcfg.history_lookback_days)} DAY
-          AND h.date <= ref.cutoff
-          AND h.volume > 0
-        GROUP BY h.type_id
-    ),
-    metrics_30d AS (
-        SELECT
-            h.type_id,
-            COUNT(*) AS active_days_30d,
-            AVG(h.volume) AS daily_vol_30d,
-            SUM(h.average * h.volume) / NULLIF(SUM(h.volume), 0) AS vwap_30d,
-            AVG((h.highest - h.lowest) / NULLIF(h.average, 0)) * 100.0 AS avg_spread_30d,
-            SUM(h.volume * ({bid_share_expr})) / NULLIF(SUM(h.volume), 0) AS bid_share_30d,
-            (COUNT(CASE WHEN {dump_cond_expr} THEN 1 END) * 100.0 / COUNT(*)) AS dump_freq_pct
-        FROM forge_market_history h, ref
-        WHERE h.date > ref.cutoff - INTERVAL {int(qcfg.medium_lookback_days)} DAY
-          AND h.date <= ref.cutoff
-          AND h.volume > 0
-        GROUP BY h.type_id
-    ),
-    metrics_7d AS (
-        SELECT
-            h.type_id,
-            AVG(h.volume) AS daily_vol_7d,
-            SUM(h.average * h.volume) / NULLIF(SUM(h.volume), 0) AS vwap_7d,
-            MIN(h.lowest) AS min_low_7d
-        FROM forge_market_history h, ref
-        WHERE h.date > ref.cutoff - INTERVAL {int(qcfg.short_lookback_days)} DAY
-          AND h.date <= ref.cutoff
-          AND h.volume > 0
-        GROUP BY h.type_id
-    ),
-    metrics_floors AS (
-        SELECT
-            h.type_id,
-            QUANTILE_CONT(CASE WHEN h.date > ref.cutoff - INTERVAL {int(qcfg.floor_lookback_days)} DAY THEN h.lowest END, {qcfg.min_low_quantile}) AS min_low_14d,
-            QUANTILE_CONT(h.lowest, {qcfg.p20_low_quantile}) AS p20_low_30d
-        FROM forge_market_history h, ref
-        WHERE h.date > ref.cutoff - INTERVAL {int(qcfg.medium_lookback_days)} DAY
-          AND h.date <= ref.cutoff
-          AND h.volume > 0
-        GROUP BY h.type_id
-    ),
-    daily_series AS (
-        SELECT
-            h.type_id,
-            h.date,
-            r.cutoff AS max_dt,
-            h.average,
-            (h.highest - h.lowest) / NULLIF(h.average, 0) AS daily_spread,
-            h.average - LAG(h.average) OVER (
-                PARTITION BY h.type_id ORDER BY h.date
-            ) AS d_avg
-        FROM forge_market_history h
-        CROSS JOIN ref r
-        WHERE h.volume > 0
-          AND h.average > 0
-          AND h.date > r.cutoff - INTERVAL {lookback_days} DAY
-          AND h.date <= r.cutoff
-    ),
-    daily_flips AS (
-        SELECT
-            *,
-            CASE
-                WHEN d_avg > 0 AND LAG(d_avg) OVER (PARTITION BY type_id ORDER BY date) < 0 THEN 1
-                WHEN d_avg < 0 AND LAG(d_avg) OVER (PARTITION BY type_id ORDER BY date) > 0 THEN 1
-                ELSE 0
-            END AS reversal_flag
-        FROM daily_series
-    ),
-    swing_metrics AS (
-        SELECT
-            type_id,
-            AVG(daily_spread) FILTER (
-                WHERE date > max_dt - INTERVAL {int(qcfg.short_lookback_days)} DAY
-            ) * 100.0 AS hl_spread_7d_pct,
-            AVG(daily_spread) FILTER (
-                WHERE date > max_dt - INTERVAL {int(qcfg.medium_lookback_days)} DAY
-            ) * 100.0 AS hl_spread_30d_pct,
-            STDDEV_SAMP(daily_spread) FILTER (
-                WHERE date > max_dt - INTERVAL {int(qcfg.medium_lookback_days)} DAY
-            ) * 100.0 AS hl_spread_std_30d_pct,
-            AVG(daily_spread) FILTER (
-                WHERE date > max_dt - INTERVAL {int(qcfg.short_lookback_days)} DAY
-            ) / NULLIF(
-                AVG(daily_spread) FILTER (
-                    WHERE date > max_dt - INTERVAL {int(qcfg.medium_lookback_days)} DAY
-                ),
-                0
-            ) AS spread_shift_7_30,
-            (
-                AVG(daily_spread) FILTER (
-                    WHERE date > max_dt - INTERVAL {int(qcfg.short_lookback_days)} DAY
-                )
-                - AVG(daily_spread) FILTER (
-                    WHERE date > max_dt - INTERVAL {int(qcfg.short_lookback_days) * 2} DAY
-                      AND date <= max_dt - INTERVAL {int(qcfg.short_lookback_days)} DAY
-                )
-            ) * 100.0 AS spread_delta_wow_pct,
-            (
-                STDDEV_SAMP(average) FILTER (
-                    WHERE date > max_dt - INTERVAL {int(qcfg.floor_lookback_days)} DAY
-                )
-            ) / NULLIF(
-                AVG(average) FILTER (
-                    WHERE date > max_dt - INTERVAL {int(qcfg.floor_lookback_days)} DAY
-                ),
-                0
-            ) AS price_cv_14d,
-            (
-                STDDEV_SAMP(average) FILTER (
-                    WHERE date > max_dt - INTERVAL {int(qcfg.medium_lookback_days)} DAY
-                )
-            ) / NULLIF(
-                AVG(average) FILTER (
-                    WHERE date > max_dt - INTERVAL {int(qcfg.medium_lookback_days)} DAY
-                ),
-                0
-            ) AS price_cv_30d,
-            COALESCE(
-                SUM(reversal_flag) FILTER (
-                    WHERE date > max_dt - INTERVAL {int(qcfg.medium_lookback_days)} DAY
-                ),
-                0
-            ) AS reversals_30d
-        FROM daily_flips
-        GROUP BY type_id
-    )
-    SELECT
-        m.type_id,
-        l.total_history_days,
-        m.active_days_30d,
-        l.vwap_180d / 1e6 AS price_m_180d,
-        m.vwap_30d / 1e6 AS price_m_30d,
-        w.vwap_7d / 1e6 AS price_m_7d,
-        w.daily_vol_7d,
-        f.min_low_14d / 1e6 AS min_low_m_14d,
-        f.p20_low_30d / 1e6 AS p20_low_m_30d,
-        m.daily_vol_30d,
-        COALESCE(m.bid_share_30d, {qcfg.default_bid_share_30d}) AS bid_share_30d,
-        m.dump_freq_pct,
-        m.avg_spread_30d,
-        (m.daily_vol_30d * (m.vwap_30d / 1e6)) AS daily_turnover_m,
-        COALESCE(s.hl_spread_7d_pct, 0.0) AS hl_spread_7d_pct,
-        COALESCE(s.hl_spread_30d_pct, 0.0) AS hl_spread_30d_pct,
-        COALESCE(s.hl_spread_std_30d_pct, 0.0) AS hl_spread_std_30d_pct,
-        COALESCE(s.spread_shift_7_30, 1.0) AS spread_shift_7_30,
-        COALESCE(s.spread_delta_wow_pct, 0.0) AS spread_delta_wow_pct,
-        COALESCE(s.price_cv_14d, 0.0) AS price_cv_14d,
-        COALESCE(s.price_cv_30d, 0.0) AS price_cv_30d,
-        COALESCE(s.reversals_30d, 0) AS reversals_30d
-    FROM metrics_30d m
-    JOIN metrics_7d w ON m.type_id = w.type_id
-    JOIN metrics_floors f ON m.type_id = f.type_id
-    JOIN metrics_180d l ON m.type_id = l.type_id
-    LEFT JOIN swing_metrics s ON m.type_id = s.type_id;
-    """
-    df_metrics = con.execute(query).df()
-    if df_metrics.empty or sde_meta_df.empty:
-        return pd.DataFrame()
-    merged = df_metrics.merge(sde_meta_df, on="type_id", how="inner")
-    merged["reversals_30d"] = merged["reversals_30d"].astype("int64")
-    return merged
 
 
 def fetch_forward_bars_map(
@@ -856,138 +605,57 @@ def simulate_v3_on_enriched(
     debug_desks: bool = True,
     profile_overrides: dict[str, DeskProfile] | None = None,
 ) -> tuple[list[dict], list[dict]]:
-    """Runs a clean-slate `v3` multi-desk waterfall in-memory without writing live ledgers."""
+    """Runs `v3_run_pipeline` at `as_of_date` in-memory without writing live ledgers."""
     desk_profiles = _resolve_profiles(profile_overrides)
-    scale_factor = max(1.0, min(2.5, total_budget / 50.0e9))
-    claimed_ids: set[int] = set()
-    carried_slack = 0.0
-    picks: list[dict] = []
-    blocker_records: list[dict] = []
+    cycle_map = (
+        dict(zip(df_enriched["type_id"].astype(int), df_enriched["natural_cycle_days"]))
+        if not df_enriched.empty and "natural_cycle_days" in df_enriched.columns
+        else {}
+    )
 
     import services.desk_config as desk_cfg_mod
 
     prev_profiles = desk_cfg_mod.DESK_PROFILES
     desk_cfg_mod.DESK_PROFILES = desk_profiles
     try:
-        for desk_name in DESK_ORDER:
-            cfg = desk_profiles[desk_name]
-            scfg = cfg.selection
-            target_budget = (total_budget * cfg.ratio) + carried_slack
-            desk = Desk(desk_type=desk_name)
-
-            s_class = df_enriched["supply_class"]
-            price_ok = df_enriched[cfg.price_col].between(cfg.min_price_m, cfg.max_price_m)
-            if cfg.excluded_categories and "category_name" in df_enriched.columns:
-                price_ok &= ~df_enriched["category_name"].isin(cfg.excluded_categories)
-
-            if desk_name == "evergreen":
-                arch_ok = price_ok & (
-                    (s_class == "MANUFACTURED")
-                    | (df_enriched["daily_turnover_m"] >= scfg.turnover_archetype_floor_m)
-                )
-            elif desk_name == "tactical":
-                arch_ok = price_ok & (
-                    s_class.isin(["LP_FACTION", "FARMED_RNG"])
-                    | (df_enriched["dump_freq_pct"] >= scfg.non_archetype_min_dump_freq_pct)
-                )
-            else:
-                ratio_cap = cfg.max_vwap_ratio_180d if cfg.max_vwap_ratio_180d is not None else 0.90
-                inelastic_hold = (df_enriched["price_m_30d"] <= (df_enriched["price_m_180d"] * ratio_cap)) & s_class.isin(
-                    ["FARMED_RNG", "LP_FACTION"]
-                )
-                deep_mfg_hold = (
-                    df_enriched["price_m_30d"]
-                    <= (
-                        df_enriched["price_m_180d"]
-                        * min(scfg.hold_deep_mfg_ratio_cap, ratio_cap - scfg.hold_deep_mfg_ratio_offset)
-                    )
-                ) & (s_class == "MANUFACTURED")
-                arch_ok = price_ok & (inelastic_hold | deep_mfg_hold)
-
-            arch_df = df_enriched[arch_ok]
-            if debug_desks and not arch_df.empty:
-                n_basic = int(arch_df.apply(lambda r: passes_desk_basic_checks(r, desk_name), axis=1).sum())
-                n_trend = int(arch_df.apply(lambda r: passes_desk_price_trend(r, desk_name), axis=1).sum())
-                n_range = int(arch_df.apply(lambda r: passes_desk_range_position(r, desk_name), axis=1).sum())
-                n_flow = int(arch_df.apply(lambda r: passes_desk_flow_pressure(r, desk_name), axis=1).sum())
-                n_liq = int(arch_df.apply(lambda r: passes_desk_liquidity_history(r, desk_name), axis=1).sum())
-                n_recent = int(arch_df.apply(lambda r: passes_desk_recent_flow(r, desk_name), axis=1).sum())
-                n_swing = int(arch_df.apply(lambda r: passes_desk_swing_and_spread(r, desk_name), axis=1).sum())
-            else:
-                n_basic = n_trend = n_range = n_flow = n_liq = n_recent = n_swing = 0
-
-            candidates = _v3_select_candidates(df_enriched, desk, scale_factor=scale_factor)
-            if claimed_ids and "type_id" in candidates.columns:
-                candidates = candidates[~candidates["type_id"].astype(int).isin(claimed_ids)]
-
-            skips = {"price": 0, "margin": 0, "unit_cap": 0, "flow": 0, "min_cap": 0, "budget": 0}
-            allocated_cap = 0.0
-            picked_count = 0
-
-            for _, row in candidates.iterrows():
-                remaining_budget = target_budget - allocated_cap
-                if remaining_budget <= 0:
-                    break
-
-                blocker = first_v3_blocker(row, desk_name, cfg, scfg)
-                if blocker != "passed_filters":
-                    blocker_records.append({
-                        "as_of_date": as_of_date,
-                        "desk": desk_name,
-                        "type_id": int(row["type_id"]),
-                        "name": row["item_name"],
-                        "blocker": blocker,
-                    })
-                    continue
-
-                tid = int(row["type_id"])
-                pricing = _v3_price_candidate(row, desk)
-                if pricing is None:
-                    skips["price"] += 1
-                    continue
-
-                sizing, skip_reason = _v3_size_line_with_reason(row, pricing, desk, remaining_budget)
-                if sizing is None or skip_reason is not None:
-                    if skip_reason in skips:
-                        skips[skip_reason] += 1
-                    continue
-
-                spike_ratio, _ = detect_volume_spike_7d(row)
-                allocated_cap += sizing["capital"]
-                claimed_ids.add(tid)
-                picked_count += 1
-                picks.append({
-                    "desk_type": desk_name,
-                    "type_id": tid,
-                    "name": row["item_name"],
-                    "supply_class": str(row.get("supply_class") or "UNKNOWN"),
-                    "natural_cycle_days": float(row.get("natural_cycle_days") or cfg.max_hold_days),
-                    "qty": int(sizing["qty"]),
-                    "spike_ratio": spike_ratio,
-                    "target_buy": round(float(pricing["target_buy"]), 2),
-                    "target_sell": round(float(pricing["target_sell"]), 2),
-                    "projected_margin": round(float(pricing["net_margin"]), 2),
-                    "planned_capital": round(float(sizing["capital"]), 2),
-                    "projected_profit": round(float(sizing["profit"]), 2),
-                })
-                if allocated_cap >= (target_budget * BUDGET_FILL_STOP_RATIO):
-                    break
-
-            if debug_desks:
-                dt_label = f"[{as_of_date}] " if as_of_date else ""
-                print(
-                    f"  {dt_label}{desk_name:<9} arch={len(arch_df):>4} | "
-                    f"basic={n_basic:>3} trend={n_trend:>3} rng={n_range:>3} "
-                    f"flow={n_flow:>3} liq={n_liq:>3} rec={n_recent:>3} swing={n_swing:>3} | "
-                    f"cands={len(candidates):>3} picked={picked_count:>2} "
-                    f"skips={skips} cap={allocated_cap/1e9:.2f}/{target_budget/1e9:.2f}B"
-                )
-
-            carried_slack = max(0.0, target_budget - allocated_cap)
+        outcomes = v3_run_pipeline(
+            df_enriched=df_enriched,
+            total_budget=total_budget,
+            market_telemetry=None,
+            target_desks=list(DESK_ORDER),
+            check_esi_books=False,
+            as_of_date=as_of_date,
+            persist_ledgers=False,
+            quiet=not debug_desks,
+            return_ledgers=True,
+        )
     finally:
         desk_cfg_mod.DESK_PROFILES = prev_profiles
 
-    return picks, blocker_records
+    picks: list[dict] = []
+    for desk_name in DESK_ORDER:
+        cfg = desk_profiles[desk_name]
+        _, _, ledger_rows = outcomes[desk_name]
+        for row in ledger_rows:
+            tid = int(row["type_id"])
+            raw_cycle = cycle_map.get(tid)
+            natural_cycle = float(raw_cycle) if raw_cycle is not None and pd.notna(raw_cycle) else float(cfg.max_hold_days)
+            picks.append({
+                "desk_type": desk_name,
+                "type_id": tid,
+                "name": row["name"],
+                "supply_class": str(row.get("supply_class") or "UNKNOWN"),
+                "natural_cycle_days": natural_cycle,
+                "qty": int(row["qty"]),
+                "spike_ratio": row["spike_ratio"],
+                "target_buy": float(row["target_buy"]),
+                "target_sell": float(row["target_sell"]),
+                "projected_margin": float(row["net_margin"]),
+                "planned_capital": float(row["capital"]),
+                "projected_profit": float(row["profit"]),
+            })
+
+    return picks, []
 
 
 def diagnose_rejection_reason_v3(
@@ -1177,7 +845,7 @@ def prepare_replay_snapshots_v3(
     snapshots: list[Snapshot] = []
     for dt in eval_dates:
         dt_str = str(dt)
-        df_pit = build_v3_point_in_time_universe(con, dt_str, sde_meta_df)
+        df_pit = v3_load_market_universe(as_of_date=dt_str, con=con, sde_meta_df=sde_meta_df)
         if df_pit.empty:
             continue
         bars_map = fetch_forward_bars_map(con, dt_str, horizon_days)
