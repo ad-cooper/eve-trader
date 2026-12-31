@@ -3,7 +3,15 @@ import { PerformanceTab } from './PerformanceTab.js';
 import { SniperTab } from './SniperTab.js';
 import { GuideTab } from './GuideTab.js';
 
-export function AnalyticsTab({ performance, sniper, deskMetrics, initialSubTab = 'performance' }) {
+export function AnalyticsTab({
+  performance,
+  sniper,
+  deskMetrics,
+  deskProfiles,
+  v3Globals,
+  gateSeparators,
+  initialSubTab = 'performance',
+}) {
   const [subTab, setSubTab] = useState(initialSubTab);
 
   useEffect(() => {
@@ -46,7 +54,14 @@ export function AnalyticsTab({ performance, sniper, deskMetrics, initialSubTab =
 
       ${subTab === 'performance' && html`<${PerformanceTab} performance=${performance} />`}
       ${subTab === 'sniper' && html`<${SniperTab} sniper=${sniper} />`}
-      ${subTab === 'guide' && html`<${GuideTab} deskMetrics=${deskMetrics} />`}
+      ${subTab === 'guide' && html`
+        <${GuideTab}
+          deskMetrics=${deskMetrics}
+          deskProfiles=${deskProfiles}
+          v3Globals=${v3Globals}
+          gateSeparators=${gateSeparators}
+        />
+      `}
     </div>
   `;
 }

@@ -66,6 +66,183 @@ from services.v3_engine import (
 
 Snapshot = tuple[str, pd.DataFrame, dict[int, list[dict]]]
 
+def apply_param_overrides(base_cfg: DeskProfile, params: dict[str, object]) -> DeskProfile:
+    cfg = base_cfg
+    for path, val in params.items():
+        parts = path.split(".")
+        if len(parts) == 1:
+            cfg = dataclasses.replace(cfg, **{parts[0]: val})
+        elif parts[0] == "pricing" and cfg.pricing is not None:
+            cfg = dataclasses.replace(cfg, pricing=dataclasses.replace(cfg.pricing, **{parts[1]: val}))
+        elif parts[0] == "selection":
+            cfg = dataclasses.replace(cfg, selection=dataclasses.replace(cfg.selection, **{parts[1]: val}))
+        elif parts[0] == "v3" and hasattr(cfg, "v3") and cfg.v3 is not None:
+            cfg = dataclasses.replace(cfg, v3=dataclasses.replace(cfg.v3, **{parts[1]: val}))
+    return cfg
+
+
+def build_cohort_forensics(
+    df_trades: pd.DataFrame,
+    blockers: list[dict],
+    missed: list[dict],
+    *,
+    run_label: str = "",
+) -> dict[str, pd.DataFrame]:
+    """Builds comparable cohort, status, repeat-item, and gate-blocker tables."""
+    empty_cols_cohort = [
+        "run_label", "desk_type", "supply_class", "orders", "filled", "fill_rate_pct",
+        "deployed_M", "realized_M", "mtm_M", "open_mtm_M", "time_stop_M",
+        "targets", "tps", "stops", "open_mtm_n", "stop_rate_pct", "realized_roi_pct",
+    ]
+    if df_trades is None or df_trades.empty:
+        return {
+            "cohorts": pd.DataFrame(columns=empty_cols_cohort),
+            "cohort_status": pd.DataFrame(),
+            "repeat_items": pd.DataFrame(),
+            "blockers": pd.DataFrame(columns=["run_label", "desk", "blocker", "count"]),
+            "missed_blockers": pd.DataFrame(columns=["run_label", "desk", "supply_class", "blocker", "count", "missed_realized_M"]),
+        }
+
+    df = df_trades.copy()
+    df["filled_qty"] = pd.to_numeric(df.get("filled_qty", 0), errors="coerce").fillna(0)
+    df["deployed_capital"] = pd.to_numeric(df.get("deployed_capital", 0), errors="coerce").fillna(0.0)
+    df["realized_pnl"] = pd.to_numeric(df.get("realized_pnl", 0), errors="coerce").fillna(0.0)
+    df["mtm_pnl"] = pd.to_numeric(df.get("mtm_pnl", 0), errors="coerce").fillna(0.0)
+
+    cohort_rows: list[dict] = []
+    for (desk, supply), grp in df.groupby(["desk_type", "supply_class"], dropna=False):
+        filled = grp[grp["filled_qty"] > 0]
+        n_orders = len(grp)
+        n_filled = len(filled)
+        deployed = float(filled["deployed_capital"].sum())
+        realized = float(filled["realized_pnl"].sum())
+        mtm = float(filled["mtm_pnl"].sum())
+        open_mtm_pnl = float(filled.loc[filled["status"] == "OPEN_MTM", "mtm_pnl"].sum())
+        time_stop_pnl = float(filled.loc[filled["status"] == "TIME_STOP", "realized_pnl"].sum())
+        stops = int((filled["status"] == "TIME_STOP").sum())
+        cohort_rows.append({
+            "run_label": run_label,
+            "desk_type": str(desk),
+            "supply_class": str(supply),
+            "orders": n_orders,
+            "filled": n_filled,
+            "fill_rate_pct": round((n_filled / n_orders * 100.0) if n_orders else 0.0, 1),
+            "deployed_M": round(deployed / 1e6, 2),
+            "realized_M": round(realized / 1e6, 2),
+            "mtm_M": round(mtm / 1e6, 2),
+            "open_mtm_M": round(open_mtm_pnl / 1e6, 2),
+            "time_stop_M": round(time_stop_pnl / 1e6, 2),
+            "targets": int((filled["status"] == "TARGET_HIT").sum()),
+            "tps": int((filled["status"] == "TAKE_PROFIT").sum()),
+            "stops": stops,
+            "open_mtm_n": int((filled["status"] == "OPEN_MTM").sum()),
+            "stop_rate_pct": round((stops / n_filled * 100.0) if n_filled else 0.0, 1),
+            "realized_roi_pct": round((realized / deployed * 100.0) if deployed > 0 else 0.0, 2),
+        })
+
+    cohorts_df = pd.DataFrame(cohort_rows).sort_values(["desk_type", "deployed_M"], ascending=[True, False])
+
+    filled_all = df[df["filled_qty"] > 0]
+    if not filled_all.empty:
+        cohort_status_df = (
+            filled_all.groupby(["desk_type", "supply_class", "status"], dropna=False)
+            .agg(
+                n=("type_id", "count"),
+                deployed_M=("deployed_capital", lambda s: round(float(s.sum()) / 1e6, 2)),
+                realized_M=("realized_pnl", lambda s: round(float(s.sum()) / 1e6, 2)),
+                mtm_M=("mtm_pnl", lambda s: round(float(s.sum()) / 1e6, 2)),
+            )
+            .reset_index()
+        )
+        cohort_status_df.insert(0, "run_label", run_label)
+
+        rep = (
+            filled_all.groupby(["desk_type", "supply_class", "type_id", "name"], dropna=False)
+            .agg(
+                fills=("status", "count"),
+                stops=("status", lambda s: int((s == "TIME_STOP").sum())),
+                open_mtm=("status", lambda s: int((s == "OPEN_MTM").sum())),
+                realized_M=("realized_pnl", lambda s: round(float(s.sum()) / 1e6, 2)),
+                mtm_M=("mtm_pnl", lambda s: round(float(s.sum()) / 1e6, 2)),
+            )
+            .reset_index()
+        )
+        repeat_df = rep[rep["fills"] >= 2].sort_values(["mtm_M", "stops"], ascending=[True, False])
+        repeat_df.insert(0, "run_label", run_label)
+    else:
+        cohort_status_df = pd.DataFrame()
+        repeat_df = pd.DataFrame()
+
+    if blockers:
+        blk_df = (
+            pd.DataFrame(blockers)
+            .groupby(["desk", "blocker"], dropna=False)
+            .size()
+            .reset_index(name="count")
+            .sort_values(["desk", "count"], ascending=[True, False])
+        )
+        blk_df.insert(0, "run_label", run_label)
+    else:
+        blk_df = pd.DataFrame(columns=["run_label", "desk", "blocker", "count"])
+
+    if missed:
+        m_df = pd.DataFrame(missed)
+        m_df["realized_pnl"] = pd.to_numeric(m_df.get("realized_pnl", 0), errors="coerce").fillna(0.0)
+        missed_blk_df = (
+            m_df.groupby(["desk", "supply_class", "blocker"], dropna=False)
+            .agg(
+                count=("type_id", "count"),
+                missed_realized_M=("realized_pnl", lambda s: round(float(s.sum()) / 1e6, 2)),
+            )
+            .reset_index()
+            .sort_values("missed_realized_M", ascending=False)
+        )
+        missed_blk_df.insert(0, "run_label", run_label)
+    else:
+        missed_blk_df = pd.DataFrame(columns=["run_label", "desk", "supply_class", "blocker", "count", "missed_realized_M"])
+
+    return {
+        "cohorts": cohorts_df,
+        "cohort_status": cohort_status_df,
+        "repeat_items": repeat_df,
+        "blockers": blk_df,
+        "missed_blockers": missed_blk_df,
+    }
+
+
+def export_cohort_forensics(
+    report: dict,
+    base_out_path: str,
+    *,
+    run_label: str = "",
+) -> dict[str, str]:
+    """Writes cohort CSVs + a combined JSON artifact keyed by run_label."""
+    tables = build_cohort_forensics(
+        report.get("trades", pd.DataFrame()),
+        report.get("blockers", []),
+        report.get("missed", []),
+        run_label=run_label,
+    )
+    root = os.path.splitext(base_out_path)[0]
+    out_dir = os.path.dirname(root) or "."
+    os.makedirs(out_dir, exist_ok=True)
+
+    paths: dict[str, str] = {}
+    for name, tbl in tables.items():
+        csv_path = f"{root}_cohort_{name}.csv"
+        tbl.to_csv(csv_path, index=False)
+        paths[name] = csv_path
+
+    json_path = f"{root}_cohorts.json"
+    payload = {
+        "run_label": run_label,
+        "eval_dates": report.get("eval_dates", []),
+        "tables": {name: tbl.to_dict(orient="records") for name, tbl in tables.items()},
+    }
+    with open(json_path, "w", encoding="utf-8") as f:
+        json.dump(payload, f, indent=2)
+    paths["json"] = json_path
+    return paths
 
 def _resolve_profiles(overrides: dict[str, DeskProfile] | None = None) -> dict[str, DeskProfile]:
     profiles = copy.deepcopy(DESK_PROFILES)
@@ -1341,6 +1518,8 @@ def main() -> None:
     parser.add_argument("--opt-out", type=str, default="", help="Optional JSON output path for optimization summary")
     parser.add_argument("--write-config", action="store_true", help="Patch winning params into services/desk_config.py")
     parser.add_argument("--use-mtm", action="store_true", help="Score optimizer trials on MTM PnL instead of realized PnL")
+    parser.add_argument("--run-label", type=str, default="", help="Label stamped into cohort exports for cross-run diffs")
+    parser.add_argument("--no-cohort-report", action="store_true", help="Skip printing cohort forensics summary")
     parser.add_argument(
         "--force-desk",
         type=str,
@@ -1380,6 +1559,22 @@ def main() -> None:
         os.makedirs(os.path.dirname(trades_out) or ".", exist_ok=True)
         report["trades"].to_csv(trades_out, index=False)
         print(f"[+] Wrote replay trade log to {trades_out}")
+        run_label = args.run_label or (
+            os.path.splitext(os.path.basename(args.opt_out))[0]
+            if args.opt_out
+            else f"{args.force_desk or 'base'}_{args.days_back}d"
+        )
+        cohort_paths = export_cohort_forensics(report, trades_out, run_label=run_label)
+        print(f"[+] Wrote cohort bundle -> {cohort_paths['json']}")
+
+        if not args.no_cohort_report:
+            tables = build_cohort_forensics(report["trades"], report["blockers"], report["missed"], run_label=run_label)
+            if not tables["cohorts"].empty:
+                print("\n=== COHORT FORENSICS (DESK x SUPPLY_CLASS) ===")
+                print(tables["cohorts"].to_string(index=False))
+            if not tables["repeat_items"].empty:
+                print("\n=== REPEAT ITEMS (FILLS >= 2, WORST MTM FIRST) ===")
+                print(tables["repeat_items"].head(15).to_string(index=False))
         if args.optimize:
             snapshots = report["snapshots"]
             holdout_n = min(max(0, args.holdout_snapshots), max(0, len(snapshots) - 1))

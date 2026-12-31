@@ -1,9 +1,10 @@
+import dataclasses
 import os
 import json
 from constants import WALLET_MODE
+from services.desk_config import DESK_PROFILES
 from services.esi import (
     fetch_active_wallet_balance,
-    fetch_wallet_balance
 )
 from services.accounting import load_performance
 from services.sso import load_sso_tokens
@@ -81,4 +82,9 @@ def build_dashboard_state() -> dict:
             "raw_output": sniper_cache.get("raw_output", ""),
         },
         "performance": load_performance(),
+        "desk_profiles": {k: dataclasses.asdict(cfg) for k, cfg in DESK_PROFILES.items()},
+        "v3_globals": {
+            "margin_gate_factor": DESK_PROFILES["evergreen"].v3.margin_gate_factor,
+            "realized_profit_factor": DESK_PROFILES["evergreen"].v3.realized_profit_factor,
+        },
     }

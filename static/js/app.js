@@ -191,6 +191,9 @@ function App() {
       ${currentTab === 'imports' && html`<${ImportsTab} />`}
       ${currentTab === 'analytics' && html`
         <${AnalyticsTab}
+          deskProfiles=${globalData?.desk_profiles}
+          v3Globals=${globalData?.v3_globals}
+          gateSeparators=${globalData?.gate_separators}
           performance=${globalData?.performance}
           sniper=${globalData?.sniper}
           deskMetrics=${globalData?.desk_metrics}
