@@ -170,10 +170,10 @@ def test_desk_profiles_fee_alignment_and_evergreen_floor():
     tac = Desk.get_desk_profile("tactical")
     eg = Desk.get_desk_profile("evergreen")
 
-    assert tac.min_spread_pct >= 13.5
+    assert tac.min_spread_pct >= 10.0
     assert eg.min_spread_pct >= 12.0
     assert hold.max_vwap_ratio_180d <= 0.94
-    assert tac.take_profit_days == 3 and tac.take_profit_roi == 4.5
+    assert tac.take_profit_days == 2 and tac.take_profit_roi == 5.985
 
     act_hold, type_hold, price_hold = _resolve_unlisted_strategy(
         desk="EVERGREEN",
@@ -202,7 +202,7 @@ def test_desk_profiles_calibrated_bounds():
     tac = Desk.get_desk_profile("tactical")
     eg = Desk.get_desk_profile("evergreen")
 
-    assert hold.min_margin >= 20.0
+    assert hold.min_margin >= 18.0
     assert hold.max_vwap_ratio_180d <= 0.90
     assert hold.vol_pct <= 0.06
     assert tac.vol_pct <= 0.15

@@ -67,6 +67,7 @@ from services.v3_engine import (
 Snapshot = tuple[str, pd.DataFrame, dict[int, list[dict]]]
 
 def apply_param_overrides(base_cfg: DeskProfile, params: dict[str, object]) -> DeskProfile:
+    """Single source of truth for top-level, pricing.*, selection.*, and v3.* overrides."""
     cfg = base_cfg
     for path, val in params.items():
         parts = path.split(".")
@@ -74,12 +75,40 @@ def apply_param_overrides(base_cfg: DeskProfile, params: dict[str, object]) -> D
             cfg = dataclasses.replace(cfg, **{parts[0]: val})
         elif parts[0] == "pricing" and cfg.pricing is not None:
             cfg = dataclasses.replace(cfg, pricing=dataclasses.replace(cfg.pricing, **{parts[1]: val}))
-        elif parts[0] == "selection":
+        elif parts[0] == "selection" and cfg.selection is not None:
             cfg = dataclasses.replace(cfg, selection=dataclasses.replace(cfg.selection, **{parts[1]: val}))
         elif parts[0] == "v3" and hasattr(cfg, "v3") and cfg.v3 is not None:
             cfg = dataclasses.replace(cfg, v3=dataclasses.replace(cfg.v3, **{parts[1]: val}))
     return cfg
 
+
+def build_v3_param_grid(
+    desk: str,
+    base_profiles: dict[str, DeskProfile] = DESK_PROFILES,
+) -> dict[str, list]:
+    """Isolates v3.* knobs for a Stage-1 entry/risk pass before exit tuning."""
+    full = build_desk_param_grid(desk, base_profiles)
+    return {k: v for k, v in full.items() if k.startswith("v3.")}
+
+
+def attach_weekly_cycle_columns(df_trades: pd.DataFrame) -> pd.DataFrame:
+    """Adds point-in-time entry weekday, implied exit weekday, and weekend-span flags."""
+    if df_trades is None or df_trades.empty:
+        return pd.DataFrame()
+    df = df_trades.copy()
+    entry_dt = pd.to_datetime(df["as_of_date"], errors="coerce")
+    fill_day = pd.to_numeric(df.get("fill_day"), errors="coerce")
+    exit_day = pd.to_numeric(df.get("exit_day"), errors="coerce")
+
+    df["entry_dow"] = entry_dt.dt.day_name().str[:3]
+    df["entry_dow_num"] = entry_dt.dt.dayofweek
+    df["days_held"] = exit_day - fill_day
+    exit_dt = entry_dt + pd.to_timedelta(exit_day.fillna(0), unit="D")
+    df["exit_dow"] = exit_dt.where(exit_day.notna()).dt.day_name().str[:3]
+    df["spans_weekend"] = (
+        (entry_dt.dt.dayofweek + exit_day.fillna(0)) >= 5
+    ).where(exit_day.notna(), False)
+    return df
 
 def build_cohort_forensics(
     df_trades: pd.DataFrame,
@@ -348,34 +377,6 @@ def build_desk_param_grid(
     if p and p.sell_vwap30_mult is not None:
         grid["pricing.sell_vwap30_mult"] = _around_float(p.sell_vwap30_mult, (0.99, 1.015), 0.99, 1.15)
     return grid
-
-
-def apply_param_overrides(base_cfg: DeskProfile, params: dict[str, object]) -> DeskProfile:
-    cfg = base_cfg
-    for path, val in params.items():
-        parts = path.split(".")
-        if len(parts) == 1:
-            cfg = dataclasses.replace(cfg, **{parts[0]: val})
-        elif parts[0] == "pricing" and cfg.pricing is not None:
-            cfg = dataclasses.replace(cfg, pricing=dataclasses.replace(cfg.pricing, **{parts[1]: val}))
-        elif parts[0] == "selection":
-            cfg = dataclasses.replace(cfg, selection=dataclasses.replace(cfg.selection, **{parts[1]: val}))
-        elif parts[0] == "v3" and hasattr(cfg, "v3") and cfg.v3 is not None:
-            cfg = dataclasses.replace(cfg, v3=dataclasses.replace(cfg.v3, **{parts[1]: val}))
-    return cfg
-
-def apply_param_overrides(base_cfg: DeskProfile, params: dict[str, object]) -> DeskProfile:
-    cfg = base_cfg
-    for path, val in params.items():
-        parts = path.split(".")
-        if len(parts) == 1:
-            cfg = dataclasses.replace(cfg, **{parts[0]: val})
-        elif parts[0] == "pricing" and cfg.pricing is not None:
-            cfg = dataclasses.replace(cfg, pricing=dataclasses.replace(cfg.pricing, **{parts[1]: val}))
-        elif parts[0] == "selection":
-            cfg = dataclasses.replace(cfg, selection=dataclasses.replace(cfg.selection, **{parts[1]: val}))
-    return cfg
-
 
 def summarize_replay_statuses(trades: list[dict]) -> dict[str, float | int]:
     """Splits replay P&L into closed trades, TIME_STOP exits, and late-window OPEN_MTM positions."""
@@ -1566,7 +1567,6 @@ def main() -> None:
         )
         cohort_paths = export_cohort_forensics(report, trades_out, run_label=run_label)
         print(f"[+] Wrote cohort bundle -> {cohort_paths['json']}")
-
         if not args.no_cohort_report:
             tables = build_cohort_forensics(report["trades"], report["blockers"], report["missed"], run_label=run_label)
             if not tables["cohorts"].empty:
@@ -1634,8 +1634,39 @@ def main() -> None:
                 print(f"[+] Wrote optimization report to {args.opt_out}")
 
             if args.write_config:
-                cfg_path = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "services", "desk_config.py"))
-                _maybe_write_desk_config(opt_results, cfg_path)
+                if args.force_desk:
+                    print("[!] Skipping --write-config because --force-desk is active.")
+                else:
+                    safe_results: dict[str, dict] = {}
+                    for desk, res in opt_results.items():
+                        params = dict(res.get("best_params") or {})
+                        if not params:
+                            continue
+                        v3_paths = [k for k in params if k.startswith("v3.")]
+                        if v3_paths:
+                            print(
+                                f"[!] Skipping v3.* write-back for {desk}: {v3_paths} "
+                                "(verify _replace_desk_paths_in_source supports v3.* first)."
+                            )
+                            params = {k: v for k, v in params.items() if not k.startswith("v3.")}
+                        if not params:
+                            continue
+                        h = holdout_summary.get(desk) or {}
+                        if h and (h.get("realized_pnl", 0.0) < 0 or h.get("stop_rate", 0.0) > 35.0):
+                            print(
+                                f"[!] Skipping --write-config for {desk}: holdout failed "
+                                f"(pnl={h.get('realized_pnl', 0.0)/1e9:+.2f}B, stop={h.get('stop_rate', 0.0):.1f}%)."
+                            )
+                            continue
+                        safe_results[desk] = {**res, "best_params": params}
+
+                    if safe_results:
+                        cfg_path = os.path.abspath(
+                            os.path.join(os.path.dirname(__file__), "..", "services", "desk_config.py")
+                        )
+                        _maybe_write_desk_config(safe_results, cfg_path)
+                    else:
+                        print("[*] No eligible desk parameter overrides to write.")
     finally:
         con.close()
 

@@ -1,3 +1,5 @@
+import threading
+import pytest
 from datetime import datetime, timezone, timedelta
 import pandas as pd
 from services.accounting import (
@@ -16,6 +18,7 @@ from services.strategy_versions import (
     compute_book_depth_stats,
 )
 from services.v2_order_advisor import v2_evaluate_order_action
+
 def test_eve_tick_and_rounding():
     assert eve_tick(141_000_000.0) == 100_000.0
     assert round_up_eve(141_050_000.0) == 141_100_000.0
@@ -183,7 +186,7 @@ def test_update_ledger_market_prices_uses_bulk_asks_and_targeted_esi(monkeypatch
     assert result["20"]["lowest_ask"] == 112.0
     assert result["30"]["lowest_ask"] == 50.0
 
-def test_daily_pipeline_orchestrates_all_steps(monkeypatch):
+def test_daily_pipeline_orchestrates_subprocess_steps(monkeypatch):
     import workflows.daily_pipeline as dp
 
     calls = []
@@ -192,28 +195,133 @@ def test_daily_pipeline_orchestrates_all_steps(monkeypatch):
         returncode = 0
 
     def fake_subproc(cmd, check=False):
-        script = cmd[1] if len(cmd) > 1 else ""
-        calls.append(("subprocess", script, check))
+        calls.append((list(cmd), check))
         return DummyCompleted()
 
     monkeypatch.setattr(dp.subprocess, "run", fake_subproc)
-    monkeypatch.setattr(dp, "fetch_character_orders", lambda force_refresh=False, **kw: calls.append(("fetch_character_orders",)))
-    monkeypatch.setattr(dp, "update_ledger_market_prices", lambda: calls.append(("update_ledger_market_prices",)))
-    monkeypatch.setattr(dp, "calculate_performance", lambda: calls.append(("calculate_performance",)))
-    monkeypatch.setattr(dp, "scan_import_opportunities", lambda: calls.append(("scan_import_opportunities",)))
 
-    ok, ts = dp.run_daily_ledger_rebuild(include_imports=True)
+    ok, ts = dp.run_daily_ledger_rebuild()
     assert ok is True
     assert ts and ts.endswith("UTC")
     assert calls == [
-        ("subprocess", "scripts/sync_market_data.py", False),
-        ("subprocess", "scripts/generate_ledgers.py", True),
-        ("fetch_character_orders",),
-        ("update_ledger_market_prices",),
-        ("calculate_performance",),
-        ("scan_import_opportunities",),
+        (["python3", "scripts/sync_market_data.py"], False),
+        (["python3", "scripts/generate_ledgers.py", "--desk", "all", "--capital", "auto"], True),
     ]
 
+
+def test_daily_pipeline_returns_false_on_ledger_failure(monkeypatch):
+    import workflows.daily_pipeline as dp
+
+    calls = []
+
+    def fake_subproc(cmd, check=False):
+        calls.append(cmd)
+        cmd_str = " ".join(cmd) if isinstance(cmd, (list, tuple)) else str(cmd)
+        if "generate_ledgers.py" in cmd_str:
+            raise RuntimeError("boom")
+
+    monkeypatch.setattr(dp.subprocess, "run", fake_subproc)
+
+    ok, ts = dp.run_daily_ledger_rebuild()
+    assert any("generate_ledgers.py" in (c if isinstance(c, str) else " ".join(c)) for c in calls)
+    assert ok is False
+    assert ts is None
+
+@pytest.mark.parametrize(
+    "wallet_mode,expect_char,expect_corp",
+    [
+        ("personal", True, False),
+        ("corp", False, True),
+        ("hybrid", True, True),
+    ],
+)
+def test_scheduler_startup_warmup_respects_wallet_mode_and_isolates_errors(
+    monkeypatch, wallet_mode, expect_char, expect_corp
+):
+    import workflows.scheduler as sched
+
+    calls = []
+
+    def boom():
+        raise RuntimeError("esi down")
+
+    monkeypatch.setattr(sched, "WALLET_MODE", wallet_mode)
+    monkeypatch.setattr(sched, "CORP_WALLET_DIVISION", 3)
+    monkeypatch.setattr(sched, "fetch_character_orders", boom)
+    monkeypatch.setattr(sched, "calculate_performance", lambda: calls.append("perf"))
+    monkeypatch.setattr(sched, "update_ledger_market_prices", lambda: calls.append("prices"))
+    monkeypatch.setattr(sched, "fetch_corp_orders", lambda division=None: calls.append(("corp_orders", division)))
+    monkeypatch.setattr(
+        sched, "fetch_corp_wallet_balance", lambda division=None: calls.append(("corp_bal", division))
+    )
+
+    sched._initial_startup_warmup()
+
+    assert "perf" in calls
+    assert "prices" in calls
+    assert ("corp_orders", 3) in calls if expect_corp else ("corp_orders", 3) not in calls
+    assert ("corp_bal", 3) in calls if expect_corp else ("corp_bal", 3) not in calls
+    _ = expect_char  # personal path is exercised by confirming boom didn't abort warmup
+
+
+def test_start_background_scheduler_skips_under_pytest_and_registers_jobs_when_enabled(monkeypatch):
+    import workflows.scheduler as sched
+
+    added_jobs = []
+    started_threads = []
+    started_flag = {"scheduler": False}
+
+    class DummyScheduler:
+        running = False
+
+        def add_job(self, func, **kwargs):
+            added_jobs.append((getattr(func, "__name__", str(func)), kwargs))
+
+        def start(self):
+            started_flag["scheduler"] = True
+
+    class DummyThread:
+        def __init__(self, target=None, daemon=None):
+            self.target = target
+            self.daemon = daemon
+
+        def start(self):
+            started_threads.append((getattr(self.target, "__name__", str(self.target)), self.daemon))
+
+    monkeypatch.setattr(sched, "scheduler", DummyScheduler())
+    monkeypatch.setattr(threading, "Thread", DummyThread)
+
+    # Under PYTEST_CURRENT_TEST, start_background_scheduler() should no-op
+    monkeypatch.setenv("PYTEST_CURRENT_TEST", "tests/test_domain_logic.py::test_x")
+    sched.start_background_scheduler()
+    assert added_jobs == []
+    assert started_threads == []
+    assert started_flag["scheduler"] is False
+
+    # Outside pytest guard, it should wire warmup, jobs, and daemon warmups
+    monkeypatch.delenv("PYTEST_CURRENT_TEST", raising=False)
+    sched.start_background_scheduler()
+
+    job_ids = {kw.get("id"): kw for _, kw in added_jobs}
+    assert set(job_ids) == {
+        "daily_ledgers",
+        "poll_orders",
+        "calc_perf",
+        "poll_market_prices",
+        "poll_import_opportunities",
+        "weekly_ai_retrospective",
+    }
+    for jid in ("poll_orders", "calc_perf", "poll_market_prices", "poll_import_opportunities", "weekly_ai_retrospective"):
+        assert job_ids[jid].get("max_instances") == 1
+        assert job_ids[jid].get("coalesce") is True
+
+    assert started_flag["scheduler"] is True
+    assert [name for name, _ in started_threads] == [
+        "_initial_startup_warmup",
+        "_warmup_imports_if_stale",
+        "_warmup_retrospective_if_stale",
+    ]
+    assert all(daemon is True for _, daemon in started_threads)
 
 def test_order_actions_bumps_and_cancels(monkeypatch):
     import services.v2_order_advisor as oa

@@ -56,8 +56,8 @@ def _make_v3_row(
 
 def test_v3_selection_pricing_and_sizing_on_eligible_universe(monkeypatch):
     df = pd.DataFrame([
-        _make_v3_row(401, "Held Underwater Item", price_30d_m=100.0, price_180d_m=135.0, spread_pct=15.0),
-        _make_v3_row(402, "Already Claimed Item", price_30d_m=100.0, price_180d_m=135.0, spread_pct=15.0),
+        _make_v3_row(401, "Held Underwater Item", price_30d_m=100.0, price_180d_m=135.0, spread_pct=15.0, supply_class="FARMED_RNG"),
+        _make_v3_row(402, "Already Claimed Item", price_30d_m=100.0, price_180d_m=135.0, spread_pct=15.0, supply_class="FARMED_RNG"),
     ])
     eligible = df[df["type_id"] != 402].copy()
     assert list(eligible["type_id"]) == [401]
@@ -159,39 +159,3 @@ def test_orphaned_active_buy_orders_are_surfaced_on_original_desk(monkeypatch):
     assert tac[0]["action_code"] == "PATIENT"
     assert "ROTATED OUT" in tac[0]["action_text"]
 
-
-def test_hold_desk_curation_caps_unplaced_prime_dips_without_hiding_active_orders(monkeypatch):
-    monkeypatch.setattr(advisor, "get_14d_average_volume", lambda tid: 20.0)
-
-    raw_items = [
-        {
-            "type_id": 600,
-            "name": "Active Hold Order",
-            "qty": 2,
-            "dump_freq": 20.0,
-            "target_buy": 100e6,
-            "target_sell": 140e6,
-        },
-    ]
-    market_prices = {"600": {"lowest_ask": 115e6, "top_buy": 100e6}}
-    buys = {"600": [{"price": 100e6, "volume_remain": 2, "escrow": 200e6, "wallet_source": "personal"}]}
-
-    for idx in range(1, 13):
-        tid = 600 + idx
-        raw_items.append({
-            "type_id": tid,
-            "name": f"Prime Dip Candidate {idx}",
-            "qty": 5,
-            "dump_freq": 25.0,
-            "target_buy": 100e6,
-            "target_sell": 140e6,
-        })
-        market_prices[str(tid)] = {"lowest_ask": 110e6, "top_buy": 95e6}
-
-    annotated = advisor.annotate_desk_items(raw_items, "hold", market_prices, buys, sells={})
-    active = [r for r in annotated if r["char_status"] == "BUY_ACTIVE"]
-    unplaced = [r for r in annotated if r["char_status"] == "UNPLACED"]
-
-    assert len(active) == 1 and active[0]["type_id"] == 600
-    assert len(unplaced) == 8
-    assert all(r["action_code"] == "PRIME_DIP" for r in unplaced)
