@@ -335,7 +335,6 @@ def build_desk_param_grid(
         "min_spread_pct": _around_float(cfg.min_spread_pct, (0.8, 1.2), 3.0, 35.0),
         "min_turnover_m": _around_float(cfg.min_turnover_m, (0.7, 1.4), 5.0, 250.0),
         "max_hold_days": _around_int(cfg.max_hold_days, (-1, 2), 1),
-        "v3.evergreen_faded_7d_ratio": _around_float(v3.evergreen_faded_7d_ratio, (0.92, 1.08), 0.65, 0.95),
         "v3.evergreen_cv_14d_threshold": _around_float(v3.evergreen_cv_14d_threshold, (0.8, 1.25), 0.08, 0.35),
     }
     if p and p.sell_vwap30_mult is not None:
@@ -643,10 +642,7 @@ def diagnose_rejection_reason_v3(
             return "HOLD_SUPPLY_NOT_FARMED_RNG"
         ratio_cap = cfg.max_vwap_ratio_180d if cfg.max_vwap_ratio_180d is not None else 0.90
         inelastic_hold = (p_30d <= (p_180d * ratio_cap))
-        deep_mfg_hold = (
-            p_30d <= (p_180d * min(scfg.hold_deep_mfg_ratio_cap, ratio_cap - scfg.hold_deep_mfg_ratio_offset))
-        ) and (s_class == "MANUFACTURED")
-        if not (inelastic_hold or deep_mfg_hold):
+        if not inelastic_hold:
             return "V3_HOLD_DISCOUNT_OR_SUPPLY"
 
     if not passes_desk_basic_checks(row, desk_name):
@@ -847,7 +843,6 @@ def prepare_replay_snapshots_v3(
 
     return snapshots
 
-
 def evaluate_profiles_v3(
     snapshots: list[Snapshot],
     budget: float,
@@ -861,12 +856,18 @@ def evaluate_profiles_v3(
 ) -> tuple[list[dict], list[dict]]:
     trade_logs: list[dict] = []
     missed_all: list[dict] = []
-    sig = f"{_profile_signature(profiles, budget)}|{int(keep_listed_until_sold)}" if sim_memo is not None else ""
+    sig = (
+        f"{_profile_signature(profiles, budget)}|{int(keep_listed_until_sold)}|{int(debug_desks)}"
+        if sim_memo is not None
+        else ""
+    )
 
-    for dt_str, df_enr, bars_map in snapshots:
+    ordered_snaps = sorted(snapshots, key=lambda s: str(s[0]))
+
+    for dt_str, df_enr, bars_map in ordered_snaps:
         memo_key = (dt_str, sig)
         if sim_memo is not None and memo_key in sim_memo and not include_missed:
-            trade_logs.extend(sim_memo[memo_key])
+            trade_logs.extend(dict(r) for r in sim_memo[memo_key])
             continue
 
         t_wf0 = time.perf_counter()
@@ -882,16 +883,17 @@ def evaluate_profiles_v3(
             timing_acc["waterfall"] = timing_acc.get("waterfall", 0.0) + (t_wf1 - t_wf0)
 
         if sim_memo is not None and memo_key in sim_memo:
-            sim_rows = sim_memo[memo_key]
+            sim_rows = [dict(r) for r in sim_memo[memo_key]]
         else:
             t_sim0 = time.perf_counter()
             sim_rows = []
             for p in picks:
                 cfg = profiles[p["desk_type"]]
-                hold_days = int(round(p["natural_cycle_days"]))
+                tid = int(p["type_id"])
+                hold_days = int(p.get("cycle_hold_days") or round(p["natural_cycle_days"]))
                 sim = simulate_trade_trajectory(
-                    future_bars=bars_map.get(p["type_id"], []),
-                    qty=p["qty"],
+                    future_bars=bars_map.get(tid, []),
+                    qty=int(p["qty"]),
                     target_buy=p["target_buy"],
                     target_sell=p["target_sell"],
                     max_hold_days=hold_days,
@@ -904,7 +906,7 @@ def evaluate_profiles_v3(
             if timing_acc is not None:
                 timing_acc["sim"] = timing_acc.get("sim", 0.0) + (t_sim1 - t_sim0)
             if sim_memo is not None:
-                sim_memo[memo_key] = sim_rows
+                sim_memo[memo_key] = [dict(r) for r in sim_rows]
 
         trade_logs.extend(sim_rows)
 

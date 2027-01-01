@@ -279,64 +279,56 @@ def _get_hangar_buy_cancel_reasons(
 
     return reasons
 
-def resolve_target_prices(item: dict, desk_type: str, live_ask: float, live_top_buy: float, sells: dict) -> tuple:
+def resolve_target_prices(
+    item: dict,
+    desk_type: str,
+    live_ask: float,
+    live_top_buy: float,
+    sells: dict,
+) -> tuple:
     """Determines target buy, target sell, and recommended quantity per desk strategy."""
     csv_buy = float(item.get("target_buy", 0.0))
     csv_sell = float(item.get("target_sell", 0.0))
-    tid = str(item.get("type_id", ""))
     qty = int(item.get("qty", 1))
 
     profile = Desk.get_desk_profile(desk_type)
-    lcfg = getattr(profile, "live_pricing", None) or LiveOrderPricing()
-    tick = lcfg.tick_increment
+    tick = 0.01
 
     if desk_type == "evergreen":
         if live_ask and live_ask > 0:
             spot_sell = live_ask - tick
-            blended_sell = (
-                (lcfg.spot_sell_weight * spot_sell) + (lcfg.csv_sell_weight * csv_sell)
-                if (csv_sell > 0 and spot_sell < csv_sell)
-                else spot_sell
-            )
             t_sell = (
-                min(blended_sell, csv_sell * lcfg.csv_sell_cap_mult)
-                if (csv_sell > 0 and lcfg.csv_sell_cap_mult is not None)
+                0.5 * spot_sell + 0.5 * csv_sell
+                if (csv_sell > 0 and spot_sell < csv_sell)
                 else spot_sell
             )
         else:
             t_sell = csv_sell
-        max_buy = calc_max_profitable_buy(t_sell, min_margin_pct=profile.live_min_margin)
-        t_buy = min(live_top_buy + tick, max_buy) if (live_top_buy and live_top_buy > 0) else min(csv_buy, max_buy)
-        if lcfg.buy_ceil_ratio is not None:
-            ceil_guard = (live_ask * lcfg.buy_ceil_ratio) if live_ask else (t_sell * lcfg.buy_ceil_ratio)
-            t_buy = min(t_buy, ceil_guard)
-
     elif desk_type == "tactical":
         t_sell = (
-            (lcfg.spot_sell_weight * (live_ask - tick)) + (lcfg.csv_sell_weight * csv_sell)
+            0.5 * (live_ask - tick) + 0.5 * csv_sell
             if (live_ask and live_ask > 0)
             else csv_sell
         )
-        max_buy = calc_max_profitable_buy(t_sell, min_margin_pct=profile.live_min_margin)
-        t_buy = min(live_top_buy + tick, max_buy) if (live_top_buy and live_top_buy > 0) else min(csv_buy, max_buy)
-        if lcfg.buy_ceil_ratio is not None:
-            ceil_guard = (live_ask * lcfg.buy_ceil_ratio) if live_ask else (t_sell * lcfg.buy_ceil_ratio)
-            t_buy = min(t_buy, ceil_guard)
-
     else:  # hold
-        t_sell = (live_ask - tick) if (tid in sells and live_ask and live_ask > csv_sell) else csv_sell
-        t_buy = csv_buy
-        if live_top_buy and live_top_buy > 0:
-            t_buy = min(live_top_buy + tick, t_buy)
-        if live_ask and live_ask > 0 and lcfg.buy_ceil_ratio is not None:
-            t_buy = min(t_buy, live_ask * lcfg.buy_ceil_ratio)
+        tid = str(item.get("type_id", ""))
+        t_sell = (
+            (live_ask - tick)
+            if (tid in sells and live_ask and live_ask > csv_sell)
+            else csv_sell
+        )
+        t_buy = min(live_top_buy + tick, csv_buy) if (live_top_buy and live_top_buy > 0) else csv_buy
         cost_unit = calc_unit_cost(t_buy)
-        if tid in sells:
-            qty = int(item.get("qty", 1))
-        else:
+        if tid not in sells:
             qty = max(1, int(round(profile.max_line_cap / cost_unit))) if cost_unit > 0 else 1
 
-    return round(t_buy, 2), round(t_sell, 2), qty
+    max_buy = calc_max_profitable_buy(t_sell, min_margin_pct=profile.live_min_margin)
+    t_buy = (
+        min(live_top_buy + tick, max_buy)
+        if (live_top_buy and live_top_buy > 0)
+        else min(csv_buy, max_buy)
+    )
+    return t_buy, t_sell, qty
 
 
 def annotate_desk_items(items: list, desk_type: str, market_prices: dict, buys: dict, sells: dict) -> list:
@@ -759,7 +751,7 @@ def _evaluate_sell_order_action(
             else "UNDERCUT ORPHAN SELL"
         )
     else:
-        min_floor = cfg.take_profit_roi if desk_type == "evergreen" else cfg.sticky_margin_floor
+        min_floor = cfg.take_profit_roi if desk_type == "evergreen" else cfg.cancel_floor
         price_ok = (new_margin >= min_floor) if ref_cost > 0 else (next_ask >= target_sell)
         if not price_ok:
             return "NONE", None

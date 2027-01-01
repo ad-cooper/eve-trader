@@ -8,35 +8,20 @@ BUDGET_FILL_STOP_RATIO: float = 0.995
 
 @dataclass(frozen=True)
 class V3EngineConfig:
-    # Existing pricing/margin knobs
+    # Tier 2: Core V3 pricing, margin & risk guards
     p20_min_ratio: float = 0.82
     buy_discount_ratio: float = 0.86
     dump_buy_discount_ratio: float = 0.85
     realized_profit_factor: float = 0.50
     margin_gate_factor: float = 0.92
-
-    # Pricing & spike guards
     hold_buy_p20_ratio: float = 0.92
-    hold_buy_fallback_ratio: float = 0.90
     evergreen_buy_p20_ratio: float = 0.92
-    evergreen_buy_fallback_ratio: float = 0.90
-    evergreen_faded_7d_ratio: float = 0.80
     evergreen_max_ask_overshoot: float = 1.15
     spike_ratio_threshold: float = 1.50
     volume_drop_threshold: float = 0.60
-    volume_low_max_price_ratio_7_30: float = 0.90
     spike_fade_ratio_7_30: float = 1.15
     spike_fade_buy_mult: float = 0.92
-    tempered_faded_7d_ratio: float = 0.85
-    tempered_max_ask_overshoot: float = 1.10
-    tempered_7d_blend_weight: float = 0.75
-
-    # Sizing & risk scaling
-    capturable_vol_factor: float = 0.25
-    capturable_7d_floor_ratio: float = 0.60
-    capturable_side_min: float = 0.35
-    capturable_side_max: float = 1.25
-    capturable_side_offset: float = 0.50
+    volume_low_max_price_ratio_7_30: float = 0.90
     risk_cv_14d_threshold: float = 0.12
     risk_cv_14d_slope: float = 3.0
     risk_cv_min_scale: float = 0.40
@@ -44,52 +29,40 @@ class V3EngineConfig:
     risk_vol_drop_scale: float = 0.65
     evergreen_cv_14d_threshold: float = 0.15
     evergreen_cv_drop_scale: float = 0.60
-
-    # Fundamental checks
-    min_active_days_30d: int = 10
-    min_spread_vol_score: float = 0.0
-    price_ratio_7_30_min: float = 0.75
-    price_ratio_7_30_max: float | None = None
-    price_ratio_30_180_max: float | None = None
-    max_dip_room_p20: float = 0.50
-    min_flow_bid_share_30d: float = 0.15
-    min_flow_dump_freq_pct: float | None = None
-    max_flow_dump_freq_pct: float | None = None
-    min_liquidity_turnover_m: float = 1.0
-    min_liquidity_history_days: int = 30
-    recent_flow_min_ratio: float = 0.60
-    swing_min_spread_7d_pct: float = 0.0
-    swing_min_spread_shift: float = 0.0
-    swing_max_spread_shift: float = 1.75
-    swing_max_cv_14d: float | None = None
-    swing_max_cv_30d: float | None = None
-    swing_min_reversals_30d: int = 0
     loss_guard_crash_ratio_7_30: float = 0.88
     loss_guard_max_cv_14d: float = 0.18
     loss_guard_max_spread_shift: float = 1.60
 
-    # Scoring weights
-    hold_rebound_weight: float = 0.03
-    tactical_spread_shift_base: float = 0.85
-    tactical_spread_shift_weight: float = 0.15
-    tactical_spread_shift_bounds: tuple[float, float] = (0.75, 1.25)
-    evergreen_stability_base: float = 1.10
-    evergreen_stability_cv_weight: float = 0.50
-    evergreen_stability_bounds: tuple[float, float] = (0.75, 1.10)
+    # Sizing & risk scaling
+    capturable_vol_factor: float = 0.25
+    capturable_7d_floor_ratio: float = 0.60
+    capturable_side_min: float = 0.35
+    capturable_side_max: float = 1.25
+    capturable_side_offset: float = 0.50
+
+    # Tier 3: Pricing & fade anchors
+    tempered_faded_7d_ratio: float = 0.85
+    tempered_max_ask_overshoot: float = 1.10
+    tempered_7d_blend_weight: float = 0.75
+
+    # Tier 2: Essential fundamental floors (kept minimal)
+    min_active_days_30d: int = 10
+    price_ratio_7_30_min: float = 0.75
+    max_dip_room_p20: float = 0.50
+    min_flow_bid_share_30d: float = 0.15
+    min_liquidity_history_days: int = 30
+    recent_flow_min_ratio: float = 0.60
+    
+    swing_max_spread_shift: float = 1.75
 
 @dataclass(frozen=True)
 class LiveOrderPricing:
     tick_increment: float = 0.01
-    spot_sell_weight: float = 0.50
-    csv_sell_weight: float = 0.50
-    csv_sell_cap_mult: float | None = None
-    buy_ceil_ratio: float | None = None
     price_sync_tolerance: float = 0.01
     hold_prime_prox_min: float = 60.0
     hold_prime_prox_max: float = 92.0
     hold_prime_min_margin: float = 20.0
     hold_low_vol_threshold: float = 2.5
-    hold_low_vol_max_capital: float = 500_000_000.0
     hold_prime_dip_limit: int = 8
 
 @dataclass(frozen=True)
@@ -97,14 +70,8 @@ class DeskPricingConfig:
     fallback_low_ratio: float
     fallback_bid_ratio: float
     tick_increment: float
-    stability_min: float
-    stability_max: float
-    stability_drift_weight: float
-    stability_dump_weight: float
     sell_ask_cap_mult: float
     buy_cap_ratio: float
-    stabilized_ask_base_weight: float = 0.95
-    stabilized_ask_score_weight: float = 0.05
     sell_stabilized_weight: float = 0.50
     sell_baseline_weight: float = 0.50
     sell_vwap30_mult: float | None = None
@@ -119,28 +86,18 @@ class DeskSelectionConfig:
     max_effective_edge_pct: float = 45.0
     swing_amp_min_pct: float = 14.0
     turnover_archetype_floor_m: float = 120.0
-    min_dump_freq_floor_pct: float = 22.0
-    dump_freq_floor_offset_pct: float = 5.0
     non_archetype_min_dump_freq_pct: float = 45.0
     tactical_min_daily_vol: float = 5.0
     hold_min_daily_vol: float = 2.5
     hold_min_active_days: int = 12
-    hold_deep_mfg_ratio_cap: float = 0.85
-    hold_deep_mfg_ratio_offset: float = 0.05
     hold_target_vwap180_mult: float = 0.96
-    momentum_guard_bounds: tuple[float, float] = (0.75, 1.05)
     profit_velocity_elasticity_weight: float = 0.3
     ask_cap_vwap30_mult: float = 1.40
-    thin_lowball_max_days_supply: float = 0.35
-    thin_lowball_min_spread_gap: float = 0.03
     dip_ratio_7d_30d: float = 0.78
-    sticky_dip_ratio_7d_30d: float = 0.68
-    default_bid_share_30d: float = 0.35
-    fallback_bid_share_30d: float = 1.0
-    log_turnover_weight_base: float = 1.0
 
 @dataclass(frozen=True)
 class DeskProfile:
+    # Tier 1: Core desk identity
     name: str
     ratio: float
     vol_pct: float
@@ -148,7 +105,6 @@ class DeskProfile:
     min_line_cap: float
     min_margin: float
     live_min_margin: float
-    sticky_margin_floor: float
     cancel_floor: float
     max_hold_days: int
     take_profit_days: int
@@ -164,8 +120,6 @@ class DeskProfile:
     min_history_days: int = 0
     max_vwap_ratio_180d: float | None = None
     excluded_categories: tuple[str, ...] = ()
-    sticky_min_cap_ratio: float = 0.35
-    bid_share_bounds: tuple[float, float] = (0.05, 0.95)
     pricing: DeskPricingConfig | None = None
     selection: DeskSelectionConfig = field(default_factory=DeskSelectionConfig)
     live_pricing: LiveOrderPricing = field(default_factory=LiveOrderPricing)
@@ -180,7 +134,6 @@ DESK_PROFILES: dict[str, DeskProfile] = {
         min_line_cap=150.0e6,
         min_margin=18.0,
         live_min_margin=20.0,
-        sticky_margin_floor=10.0,
         cancel_floor=10.0,
         max_hold_days=21,
         take_profit_days=4,
@@ -198,10 +151,6 @@ DESK_PROFILES: dict[str, DeskProfile] = {
             fallback_low_ratio=0.94,
             fallback_bid_ratio=0.92,
             tick_increment=0.01,
-            stability_min=0.70,
-            stability_max=1.0,
-            stability_drift_weight=1.2,
-            stability_dump_weight=0.2,
             sell_ask_cap_mult=1.25,
             buy_cap_ratio=0.94,
             sell_vwap30_mult=1.220,
@@ -217,7 +166,6 @@ DESK_PROFILES: dict[str, DeskProfile] = {
         min_line_cap=100.0e6,
         min_margin=9.0,
         live_min_margin=9.0,
-        sticky_margin_floor=4.5,
         cancel_floor=4.5,
         max_hold_days=10,
         take_profit_days=2,
@@ -233,10 +181,6 @@ DESK_PROFILES: dict[str, DeskProfile] = {
             fallback_low_ratio=0.94,
             fallback_bid_ratio=0.92,
             tick_increment=0.01,
-            stability_min=0.70,
-            stability_max=1.0,
-            stability_drift_weight=1.2,
-            stability_dump_weight=0.2,
             sell_ask_cap_mult=1.25,
             buy_cap_ratio=0.95,
             sell_vwap30_mult=1.0293,
@@ -250,7 +194,6 @@ DESK_PROFILES: dict[str, DeskProfile] = {
         min_line_cap=100.0e6,
         min_margin=7.0,
         live_min_margin=7.0,
-        sticky_margin_floor=2.0,
         cancel_floor=2.0,
         max_hold_days=3,
         take_profit_days=0,
@@ -266,10 +209,6 @@ DESK_PROFILES: dict[str, DeskProfile] = {
             fallback_low_ratio=0.94,
             fallback_bid_ratio=0.92,
             tick_increment=0.01,
-            stability_min=0.70,
-            stability_max=1.0,
-            stability_drift_weight=1.2,
-            stability_dump_weight=0.2,
             sell_ask_cap_mult=1.25,
             buy_cap_ratio=0.98,
             sell_vwap30_mult=1.035,

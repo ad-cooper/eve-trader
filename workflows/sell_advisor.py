@@ -209,7 +209,7 @@ def _resolve_unlisted_strategy(
         effective_cost_unit = calc_unit_cost(unit_cost) if unit_cost > 0 else 0.0
         net_proceeds_unit = calc_net_proceeds(lowest_ask - 0.01) if lowest_ask else 0.0
         live_roi_pct = ((net_proceeds_unit - effective_cost_unit) / effective_cost_unit * 100.0) if effective_cost_unit > 0 else 0.0
-        min_target_roi = desk_cfg.take_profit_roi if desk_cfg.take_profit_roi > 0 else desk_cfg.sticky_margin_floor
+        min_target_roi = desk_cfg.take_profit_roi if desk_cfg.take_profit_roi > 0 else desk_cfg.cancel_floor
         meets_profit_floor = (live_roi_pct >= min_target_roi) if effective_cost_unit > 0 else True
         late_cycle_days = max(desk_cfg.take_profit_days + 1, int(desk_cfg.max_hold_days * 0.65))
         late_cycle_lock = bool(days_held >= late_cycle_days and live_roi_pct >= 2.0)

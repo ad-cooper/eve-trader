@@ -72,15 +72,7 @@ def passes_desk_swing_and_spread(row: pd.Series, desk_type: str) -> bool:
     cv_30d = float(row.get("price_cv_30d") or 0.0)
     reversals_30d = int(row.get("reversals_30d") or 0)
 
-    if spread_7d < v3.swing_min_spread_7d_pct:
-        return False
-    if spread_shift < v3.swing_min_spread_shift or spread_shift > v3.swing_max_spread_shift:
-        return False
-    if v3.swing_max_cv_14d is not None and cv_14d > v3.swing_max_cv_14d:
-        return False
-    if v3.swing_max_cv_30d is not None and cv_30d > v3.swing_max_cv_30d:
-        return False
-    return reversals_30d >= v3.swing_min_reversals_30d
+    return spread_shift <= v3.swing_max_spread_shift
 
 
 def resolve_tempered_target_sell(
@@ -89,13 +81,12 @@ def resolve_tempered_target_sell(
     lowest_ask: float | None = None,
     faded_7d_ratio: float | None = None,
     max_ask_overshoot: float | None = None,
-    blend_weight_7d: float | None = None,
     desk_type: str = "tactical",
 ) -> float:
     v3 = _v3_cfg(desk_type)
     faded_ratio = v3.tempered_faded_7d_ratio if faded_7d_ratio is None else faded_7d_ratio
     ask_overshoot = v3.tempered_max_ask_overshoot if max_ask_overshoot is None else max_ask_overshoot
-    w_7d = v3.tempered_7d_blend_weight if blend_weight_7d is None else blend_weight_7d
+    w_7d = v3.tempered_7d_blend_weight
     w_7d = max(0.0, min(1.0, float(w_7d)))
 
     sell = float(vwap_30d or 0.0)
@@ -195,8 +186,6 @@ def passes_desk_basic_checks(row: pd.Series, desk_type: str) -> bool:
     v3 = _v3_cfg(desk_type)
     if not has_min_active_days(row, v3.min_active_days_30d):
         return False
-    if v3.min_spread_vol_score > 0:
-        return has_min_spread_vol(row, v3.min_spread_vol_score)
     return float(row.get("daily_vol_30d") or 0) > 0
 
 
@@ -219,12 +208,7 @@ def price_ratio_30d_vs_180d(row: pd.Series) -> float:
 def passes_desk_price_trend(row: pd.Series, desk_type: str) -> bool:
     v3 = _v3_cfg(desk_type)
     r_7_30 = price_ratio_7d_vs_30d(row)
-    r_30_180 = price_ratio_30d_vs_180d(row)
     if r_7_30 < v3.price_ratio_7_30_min:
-        return False
-    if v3.price_ratio_7_30_max is not None and r_7_30 > v3.price_ratio_7_30_max:
-        return False
-    if v3.price_ratio_30_180_max is not None and r_30_180 > v3.price_ratio_30_180_max:
         return False
     return True
 
@@ -243,13 +227,8 @@ def passes_desk_range_position(row: pd.Series, desk_type: str) -> bool:
 
 def passes_desk_flow_pressure(row: pd.Series, desk_type: str) -> bool:
     v3 = _v3_cfg(desk_type)
-    dump_freq = float(row.get("dump_freq_pct") or 0)
     bid_share = float(row.get("bid_share_30d") or 0)
     if bid_share < v3.min_flow_bid_share_30d:
-        return False
-    if v3.min_flow_dump_freq_pct is not None and dump_freq < v3.min_flow_dump_freq_pct:
-        return False
-    if v3.max_flow_dump_freq_pct is not None and dump_freq > v3.max_flow_dump_freq_pct:
         return False
     return True
 
@@ -258,7 +237,7 @@ def passes_desk_liquidity_history(row: pd.Series, desk_type: str) -> bool:
     v3 = _v3_cfg(desk_type)
     turnover_m = float(row.get("daily_turnover_m") or 0)
     history_days = float(row.get("total_history_days") or 0)
-    return turnover_m >= v3.min_liquidity_turnover_m and history_days >= v3.min_liquidity_history_days
+    return history_days >= v3.min_liquidity_history_days
 
 
 def passes_desk_recent_flow(
@@ -459,28 +438,15 @@ def _v3_select_candidates(
         desk_mask &= ~df["category_name"].isin(cfg.excluded_categories)
 
     if desk_type == "evergreen":
-        desk_mask &= (
-            (s_class == "MANUFACTURED")
-            | (df["daily_turnover_m"] >= scfg.turnover_archetype_floor_m)
-        )
+        desk_mask &= s_class == "MANUFACTURED"
     elif desk_type == "tactical":
-        desk_mask &= (
-            s_class.isin(["LP_FACTION", "FARMED_RNG"])
-            | (df["dump_freq_pct"] >= scfg.non_archetype_min_dump_freq_pct)
-        )
+        desk_mask &= s_class.isin(["LP_FACTION", "FARMED_RNG"])
     else:
         ratio_cap = cfg.max_vwap_ratio_180d if cfg.max_vwap_ratio_180d is not None else 0.90
         inelastic_hold = (df["price_m_30d"] <= (df["price_m_180d"] * ratio_cap)) & s_class.isin(
             ["FARMED_RNG", "LP_FACTION"]
         )
-        deep_mfg_hold = (
-            df["price_m_30d"]
-            <= (
-                df["price_m_180d"]
-                * min(scfg.hold_deep_mfg_ratio_cap, ratio_cap - scfg.hold_deep_mfg_ratio_offset)
-            )
-        ) & (s_class == "MANUFACTURED")
-        desk_mask &= inelastic_hold | deep_mfg_hold
+        desk_mask &= inelastic_hold
 
     base_pool = df[desk_mask]
     fundamental_mask = base_pool.apply(
@@ -601,7 +567,6 @@ def _v3_price_candidate(
             vwap_30d=vwap_30d,
             vwap_7d=vwap_7d,
             lowest_ask=row_ask,
-            faded_7d_ratio=v3.evergreen_faded_7d_ratio,
             max_ask_overshoot=v3.evergreen_max_ask_overshoot,
             desk_type="evergreen",
         )
