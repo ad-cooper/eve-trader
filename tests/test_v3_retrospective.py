@@ -142,7 +142,6 @@ def test_desk_param_grid_and_optimization_loop_respects_baseline(monkeypatch):
                 }
             ],
             [],
-            [],
         ),
     )
 

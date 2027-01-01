@@ -44,7 +44,6 @@ from services.desk import Desk
 from services.desk_config import (
     DESK_PROFILES,
     DeskProfile,
-    _replace_desk_paths_in_source,
 )
 from services.strategy_versions import enrich_universe_fundamentals
 from services.v3_engine import (
@@ -77,43 +76,13 @@ def apply_param_overrides(base_cfg: DeskProfile, params: dict[str, object]) -> D
             cfg = dataclasses.replace(cfg, v3=dataclasses.replace(cfg.v3, **{parts[1]: val}))
     return cfg
 
-
-def build_v3_param_grid(
-    desk: str,
-    base_profiles: dict[str, DeskProfile] = DESK_PROFILES,
-) -> dict[str, list]:
-    """Isolates v3.* knobs for a Stage-1 entry/risk pass before exit tuning."""
-    full = build_desk_param_grid(desk, base_profiles)
-    return {k: v for k, v in full.items() if k.startswith("v3.")}
-
-
-def attach_weekly_cycle_columns(df_trades: pd.DataFrame) -> pd.DataFrame:
-    """Adds point-in-time entry weekday, implied exit weekday, and weekend-span flags."""
-    if df_trades is None or df_trades.empty:
-        return pd.DataFrame()
-    df = df_trades.copy()
-    entry_dt = pd.to_datetime(df["as_of_date"], errors="coerce")
-    fill_day = pd.to_numeric(df.get("fill_day"), errors="coerce")
-    exit_day = pd.to_numeric(df.get("exit_day"), errors="coerce")
-
-    df["entry_dow"] = entry_dt.dt.day_name().str[:3]
-    df["entry_dow_num"] = entry_dt.dt.dayofweek
-    df["days_held"] = exit_day - fill_day
-    exit_dt = entry_dt + pd.to_timedelta(exit_day.fillna(0), unit="D")
-    df["exit_dow"] = exit_dt.where(exit_day.notna()).dt.day_name().str[:3]
-    df["spans_weekend"] = (
-        (entry_dt.dt.dayofweek + exit_day.fillna(0)) >= 5
-    ).where(exit_day.notna(), False)
-    return df
-
 def build_cohort_forensics(
     df_trades: pd.DataFrame,
-    blockers: list[dict],
     missed: list[dict],
     *,
     run_label: str = "",
 ) -> dict[str, pd.DataFrame]:
-    """Builds comparable cohort, status, repeat-item, and gate-blocker tables."""
+    """Builds comparable cohort, status, repeat-item, and missed-blocker tables."""
     empty_cols_cohort = [
         "run_label", "desk_type", "supply_class", "orders", "filled", "fill_rate_pct",
         "deployed_M", "realized_M", "mtm_M", "open_mtm_M", "time_stop_M",
@@ -124,7 +93,6 @@ def build_cohort_forensics(
             "cohorts": pd.DataFrame(columns=empty_cols_cohort),
             "cohort_status": pd.DataFrame(),
             "repeat_items": pd.DataFrame(),
-            "blockers": pd.DataFrame(columns=["run_label", "desk", "blocker", "count"]),
             "missed_blockers": pd.DataFrame(columns=["run_label", "desk", "supply_class", "blocker", "count", "missed_realized_M"]),
         }
 
@@ -198,18 +166,6 @@ def build_cohort_forensics(
         cohort_status_df = pd.DataFrame()
         repeat_df = pd.DataFrame()
 
-    if blockers:
-        blk_df = (
-            pd.DataFrame(blockers)
-            .groupby(["desk", "blocker"], dropna=False)
-            .size()
-            .reset_index(name="count")
-            .sort_values(["desk", "count"], ascending=[True, False])
-        )
-        blk_df.insert(0, "run_label", run_label)
-    else:
-        blk_df = pd.DataFrame(columns=["run_label", "desk", "blocker", "count"])
-
     if missed:
         m_df = pd.DataFrame(missed)
         m_df["realized_pnl"] = pd.to_numeric(m_df.get("realized_pnl", 0), errors="coerce").fillna(0.0)
@@ -230,7 +186,6 @@ def build_cohort_forensics(
         "cohorts": cohorts_df,
         "cohort_status": cohort_status_df,
         "repeat_items": repeat_df,
-        "blockers": blk_df,
         "missed_blockers": missed_blk_df,
     }
 
@@ -240,23 +195,16 @@ def export_cohort_forensics(
     base_out_path: str,
     *,
     run_label: str = "",
-) -> dict[str, str]:
-    """Writes cohort CSVs + a combined JSON artifact keyed by run_label."""
+) -> str:
+    """Writes a single combined cohort JSON artifact keyed by run_label."""
     tables = build_cohort_forensics(
         report.get("trades", pd.DataFrame()),
-        report.get("blockers", []),
         report.get("missed", []),
         run_label=run_label,
     )
     root = os.path.splitext(base_out_path)[0]
     out_dir = os.path.dirname(root) or "."
     os.makedirs(out_dir, exist_ok=True)
-
-    paths: dict[str, str] = {}
-    for name, tbl in tables.items():
-        csv_path = f"{root}_cohort_{name}.csv"
-        tbl.to_csv(csv_path, index=False)
-        paths[name] = csv_path
 
     json_path = f"{root}_cohorts.json"
     payload = {
@@ -266,8 +214,7 @@ def export_cohort_forensics(
     }
     with open(json_path, "w", encoding="utf-8") as f:
         json.dump(payload, f, indent=2)
-    paths["json"] = json_path
-    return paths
+    return json_path
 
 def _resolve_profiles(overrides: dict[str, DeskProfile] | None = None) -> dict[str, DeskProfile]:
     profiles = copy.deepcopy(DESK_PROFILES)
@@ -277,7 +224,7 @@ def _resolve_profiles(overrides: dict[str, DeskProfile] | None = None) -> dict[s
     return profiles
 
 
-def score_desk_trades(df_desk_trades: pd.DataFrame, *, use_mtm: bool = False) -> dict:
+def score_desk_trades(df_desk_trades: pd.DataFrame) -> dict:
     if df_desk_trades.empty:
         return {
             "orders": 0,
@@ -299,7 +246,7 @@ def score_desk_trades(df_desk_trades: pd.DataFrame, *, use_mtm: bool = False) ->
     mtm = float(filled["mtm_pnl"].sum()) if n_filled else 0.0
     stops = int((filled["status"] == "TIME_STOP").sum()) if n_filled else 0
 
-    pnl_metric = mtm if use_mtm else realized
+    pnl_metric = realized
     roi_pct = (pnl_metric / deployed * 100.0) if deployed > 0 else 0.0
     stop_rate = (stops / n_filled * 100.0) if n_filled else 0.0
     fill_rate = (n_filled / n_orders * 100.0) if n_orders else 0.0
@@ -604,7 +551,7 @@ def simulate_v3_on_enriched(
     as_of_date: str | None = None,
     debug_desks: bool = True,
     profile_overrides: dict[str, DeskProfile] | None = None,
-) -> tuple[list[dict], list[dict]]:
+) -> list[dict]:
     """Runs `v3_run_pipeline` at `as_of_date` in-memory without writing live ledgers."""
     desk_profiles = _resolve_profiles(profile_overrides)
     cycle_map = (
@@ -655,7 +602,7 @@ def simulate_v3_on_enriched(
                 "projected_profit": float(row["profit"]),
             })
 
-    return picks, []
+    return picks
 
 
 def diagnose_rejection_reason_v3(
@@ -861,20 +808,18 @@ def evaluate_profiles_v3(
     *,
     debug_desks: bool = False,
     include_missed: bool = True,
-) -> tuple[list[dict], list[dict], list[dict]]:
+) -> tuple[list[dict], list[dict]]:
     trade_logs: list[dict] = []
     missed_all: list[dict] = []
-    blockers_all: list[dict] = []
 
     for dt_str, df_enr, bars_map in snapshots:
-        picks, blockers = simulate_v3_on_enriched(
+        picks = simulate_v3_on_enriched(
             df_enr,
             total_budget=budget,
             as_of_date=dt_str,
             debug_desks=debug_desks,
             profile_overrides=profiles,
         )
-        blockers_all.extend(blockers)
 
         for p in picks:
             cfg = profiles[p["desk_type"]]
@@ -900,7 +845,7 @@ def evaluate_profiles_v3(
                 )
             )
 
-    return trade_logs, missed_all, blockers_all
+    return trade_logs, missed_all
 
 
 def _iter_candidates(
@@ -941,24 +886,21 @@ def optimize_desks_loop_v3(
     max_trials_per_desk: int = 40,
     opt_mode: str = "coord",
     sequential_lock: bool = True,
-    use_mtm: bool = False,
     force_desk: str = "",
-    force_ratio: float = 1.0,
 ) -> dict[str, dict]:
     target_desks = desks or list(DESK_ORDER)
-    active_profiles = _apply_forced_desk_ratio(copy.deepcopy(DESK_PROFILES), force_desk, force_ratio)
+    active_profiles = _apply_forced_desk_ratio(copy.deepcopy(DESK_PROFILES), force_desk)
     results: dict[str, dict] = {}
 
     for desk in target_desks:
         grid = grids.get(desk, {}) if grids else build_desk_param_grid(desk, active_profiles)
 
-        base_trades, _, _ = evaluate_profiles_v3(
+        base_trades, _ = evaluate_profiles_v3(
             snapshots, budget, active_profiles,
             debug_desks=False, include_missed=False,
         )
         baseline_metrics = score_desk_trades(
             pd.DataFrame([t for t in base_trades if t["desk_type"] == desk]),
-            use_mtm=use_mtm,
         )
 
         best_score = baseline_metrics["score"]
@@ -977,13 +919,12 @@ def optimize_desks_loop_v3(
             trial_profiles = copy.deepcopy(active_profiles)
             trial_profiles[desk] = apply_param_overrides(trial_profiles[desk], trial_params)
 
-            trial_trades, _, _ = evaluate_profiles_v3(
+            trial_trades, _ = evaluate_profiles_v3(
                 snapshots, budget, trial_profiles,
                 debug_desks=False, include_missed=False,
             )
             metrics = score_desk_trades(
                 pd.DataFrame([t for t in trial_trades if t["desk_type"] == desk]),
-                use_mtm=use_mtm,
             )
 
             if metrics["score"] > best_score:
@@ -1027,7 +968,7 @@ def run_walkforward_replay_v3(
         duckdb_path=duckdb_path,
     )
     profiles = _resolve_profiles(profile_overrides)
-    trade_logs, missed_all, blockers_all = evaluate_profiles_v3(
+    trade_logs, missed_all = evaluate_profiles_v3(
         snapshots, budget, profiles,
         debug_desks=debug_desks, include_missed=True,
     )
@@ -1036,7 +977,6 @@ def run_walkforward_replay_v3(
         "eval_dates": [dt for dt, _, _ in snapshots],
         "trades": pd.DataFrame(trade_logs),
         "missed": missed_all,
-        "blockers": blockers_all,
         "snapshots": snapshots,
     }
 
@@ -1142,37 +1082,17 @@ def print_replay_report_v3(report: dict) -> None:
 
 
 
-def _maybe_write_desk_config(results: dict[str, dict], config_path: str) -> None:
-    with open(config_path, "r", encoding="utf-8") as f:
-        src = f.read()
-    updated = src
-    for desk, res in results.items():
-        paths = set(res["best_params"].keys())
-        if paths:
-            updated = _replace_desk_paths_in_source(updated, desk, res["profile"], paths)
-    if updated != src:
-        with open(config_path, "w", encoding="utf-8") as f:
-            f.write(updated)
-        print(f"[+] Updated {config_path} with optimized desk parameters.")
-
 def _apply_forced_desk_ratio(
     profiles: dict[str, DeskProfile],
     force_desk: str,
-    force_ratio: float,
 ) -> dict[str, DeskProfile]:
     if not force_desk:
         return profiles
     out = copy.deepcopy(profiles)
-    ratio = max(0.0, min(1.0, float(force_ratio)))
-    rem = max(0.0, 1.0 - ratio)
-    others = [d for d in DESK_ORDER if d != force_desk]
-    other_sum = sum(out[d].ratio for d in others) or 1.0
     for d in DESK_ORDER:
-        if d == force_desk:
-            out[d] = dataclasses.replace(out[d], ratio=ratio)
-        else:
-            out[d] = dataclasses.replace(out[d], ratio=rem * (out[d].ratio / other_sum))
+        out[d] = dataclasses.replace(out[d], ratio=1.0 if d == force_desk else 0.0)
     return out
+
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Point-in-time walk-forward replay & per-desk optimizer (v3).")
@@ -1185,25 +1105,16 @@ def main() -> None:
     parser.add_argument("--opt-trials", type=int, default=40, help="Max trials per desk (default: 40)")
     parser.add_argument("--holdout-snapshots", type=int, default=2, help="Trailing snapshots reserved for holdout validation")
     parser.add_argument("--opt-out", type=str, default="", help="Optional JSON output path for optimization summary")
-    parser.add_argument("--write-config", action="store_true", help="Patch winning params into services/desk_config.py")
-    parser.add_argument("--use-mtm", action="store_true", help="Score optimizer trials on MTM PnL instead of realized PnL")
-    parser.add_argument("--run-label", type=str, default="", help="Label stamped into cohort exports for cross-run diffs")
-    parser.add_argument("--no-cohort-report", action="store_true", help="Skip printing cohort forensics summary")
+    parser.add_argument("--cohorts", action="store_true", help="Print cohort forensics and repeat-item tables")
     parser.add_argument(
         "--force-desk",
         type=str,
         choices=["", *DESK_ORDER],
         default="",
-        help="Diagnostic: force-size a single desk (e.g. hold) to probe coverage",
-    )
-    parser.add_argument(
-        "--force-desk-ratio",
-        type=float,
-        default=1.0,
-        help="Budget ratio assigned to --force-desk (default: 1.0)",
+        help="Diagnostic: force-size a single desk to 100%% of budget (e.g. hold) to probe coverage",
     )
     args = parser.parse_args()
-    active_profiles = _apply_forced_desk_ratio(_resolve_profiles(), args.force_desk, args.force_desk_ratio)
+    active_profiles = _apply_forced_desk_ratio(_resolve_profiles(), args.force_desk)
     sde_meta_df = load_sde_item_metadata(SQLITE_PATH)
     con = duckdb.connect(DUCKDB_PATH, read_only=True)
     try:
@@ -1221,22 +1132,22 @@ def main() -> None:
         )
         print_replay_report_v3(report)
         trades_out = (
-                (os.path.splitext(args.opt_out)[0] + "_trades.csv")
-                if args.opt_out
-                else "ledgers/ai_proposals/v3_replay_trades.csv"
-            )
+            (os.path.splitext(args.opt_out)[0] + "_trades.csv")
+            if args.opt_out
+            else "ledgers/ai_proposals/v3_replay_trades.csv"
+        )
         os.makedirs(os.path.dirname(trades_out) or ".", exist_ok=True)
         report["trades"].to_csv(trades_out, index=False)
         print(f"[+] Wrote replay trade log to {trades_out}")
-        run_label = args.run_label or (
+        run_label = (
             os.path.splitext(os.path.basename(args.opt_out))[0]
             if args.opt_out
             else f"{args.force_desk or 'base'}_{args.days_back}d"
         )
-        cohort_paths = export_cohort_forensics(report, trades_out, run_label=run_label)
-        print(f"[+] Wrote cohort bundle -> {cohort_paths['json']}")
-        if not args.no_cohort_report:
-            tables = build_cohort_forensics(report["trades"], report["blockers"], report["missed"], run_label=run_label)
+        cohort_json = export_cohort_forensics(report, trades_out, run_label=run_label)
+        print(f"[+] Wrote cohort summary -> {cohort_json}")
+        if args.cohorts:
+            tables = build_cohort_forensics(report["trades"], report["missed"], run_label=run_label)
             if not tables["cohorts"].empty:
                 print("\n=== COHORT FORENSICS (DESK x SUPPLY_CLASS) ===")
                 print(tables["cohorts"].to_string(index=False))
@@ -1254,22 +1165,19 @@ def main() -> None:
                 budget=args.budget * 1e9,
                 max_trials_per_desk=args.opt_trials,
                 sequential_lock=True,
-                use_mtm=args.use_mtm,
                 force_desk=args.force_desk,
-                force_ratio=args.force_desk_ratio
             )
 
             opt_profiles = {d: res["profile"] for d, res in opt_results.items()}
             holdout_summary: dict[str, dict] = {}
             if holdout_snaps:
-                h_trades, _, _ = evaluate_profiles_v3(
+                h_trades, _ = evaluate_profiles_v3(
                     holdout_snaps, args.budget * 1e9, opt_profiles,
                     debug_desks=False, include_missed=False,
                 )
                 for desk in DESK_ORDER:
                     holdout_summary[desk] = score_desk_trades(
                         pd.DataFrame([t for t in h_trades if t["desk_type"] == desk]),
-                        use_mtm=args.use_mtm,
                     )
 
             print("\n" + "=" * 96)
@@ -1300,41 +1208,6 @@ def main() -> None:
                 with open(args.opt_out, "w", encoding="utf-8") as f:
                     json.dump(serializable, f, indent=2)
                 print(f"[+] Wrote optimization report to {args.opt_out}")
-
-            if args.write_config:
-                if args.force_desk:
-                    print("[!] Skipping --write-config because --force-desk is active.")
-                else:
-                    safe_results: dict[str, dict] = {}
-                    for desk, res in opt_results.items():
-                        params = dict(res.get("best_params") or {})
-                        if not params:
-                            continue
-                        v3_paths = [k for k in params if k.startswith("v3.")]
-                        if v3_paths:
-                            print(
-                                f"[!] Skipping v3.* write-back for {desk}: {v3_paths} "
-                                "(verify _replace_desk_paths_in_source supports v3.* first)."
-                            )
-                            params = {k: v for k, v in params.items() if not k.startswith("v3.")}
-                        if not params:
-                            continue
-                        h = holdout_summary.get(desk) or {}
-                        if h and (h.get("realized_pnl", 0.0) < 0 or h.get("stop_rate", 0.0) > 35.0):
-                            print(
-                                f"[!] Skipping --write-config for {desk}: holdout failed "
-                                f"(pnl={h.get('realized_pnl', 0.0)/1e9:+.2f}B, stop={h.get('stop_rate', 0.0):.1f}%)."
-                            )
-                            continue
-                        safe_results[desk] = {**res, "best_params": params}
-
-                    if safe_results:
-                        cfg_path = os.path.abspath(
-                            os.path.join(os.path.dirname(__file__), "..", "services", "desk_config.py")
-                        )
-                        _maybe_write_desk_config(safe_results, cfg_path)
-                    else:
-                        print("[*] No eligible desk parameter overrides to write.")
     finally:
         con.close()
 
