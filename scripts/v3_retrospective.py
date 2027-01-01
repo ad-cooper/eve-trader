@@ -22,7 +22,6 @@ import datetime
 import itertools
 import json
 import os
-import sqlite3
 import sys
 
 import duckdb
@@ -40,6 +39,7 @@ from services.accounting import (
     calc_projected_margin,
     calc_unit_cost,
 )
+from services.analytics_db import open_analytics_connection
 from services.desk import Desk
 from services.desk_config import (
     DESK_PROFILES,
@@ -339,33 +339,6 @@ def summarize_replay_statuses(trades: list[dict]) -> dict[str, float | int]:
         "open_mtm_count": len(open_trades),
         "open_mtm_pnl": open_mtm_pnl,
     }
-
-
-def load_sde_item_metadata(sqlite_path: str = SQLITE_PATH) -> pd.DataFrame:
-    """Loads published marketable item metadata from SDE SQLite once for fast point-in-time joins."""
-    if not sqlite_path or not os.path.exists(sqlite_path):
-        return pd.DataFrame(columns=["type_id", "item_name", "group_name", "category_name"])
-
-    con = sqlite3.connect(sqlite_path)
-    query = """
-    SELECT
-        t.typeID AS type_id,
-        t.typeName AS item_name,
-        g.groupName AS group_name,
-        c.categoryName AS category_name
-    FROM invTypes t
-    JOIN invGroups g ON t.groupID = g.groupID
-    JOIN invCategories c ON g.categoryID = c.categoryID
-    WHERE t.published = 1
-      AND t.marketGroupID IS NOT NULL
-      AND COALESCE(t.marketGroupID, 0) NOT IN (2487, 1661)
-      AND LOWER(COALESCE(t.description, '')) NOT LIKE '%cease to function%'
-      AND LOWER(COALESCE(t.description, '')) NOT LIKE '%will expire%'
-      AND LOWER(COALESCE(t.description, '')) NOT LIKE '%expired%';
-    """
-    df_meta = pd.read_sql_query(query, con)
-    con.close()
-    return df_meta
 
 
 def fetch_forward_bars_map(
@@ -766,7 +739,7 @@ def audit_missed_winners_v3(
 
 def prepare_replay_snapshots_v3(
     con: duckdb.DuckDBPyConnection,
-    sde_meta_df: pd.DataFrame,
+    sde_meta_df: pd.DataFrame | None = None,
     days_back: int = 45,
     step_days: int = 5,
     horizon_days: int = 14,
@@ -948,7 +921,7 @@ def optimize_desks_loop_v3(
 
 def run_walkforward_replay_v3(
     con: duckdb.DuckDBPyConnection,
-    sde_meta_df: pd.DataFrame,
+    sde_meta_df: pd.DataFrame | None = None,
     days_back: int = 45,
     step_days: int = 5,
     horizon_days: int = 14,
@@ -1115,9 +1088,12 @@ def main() -> None:
     )
     args = parser.parse_args()
     active_profiles = _apply_forced_desk_ratio(_resolve_profiles(), args.force_desk)
-    sde_meta_df = load_sde_item_metadata(SQLITE_PATH)
-    con = duckdb.connect(DUCKDB_PATH, read_only=True)
-    try:
+    with open_analytics_connection(
+        read_only=True,
+        attach_sde=True,
+        db_path=DUCKDB_PATH,
+        sde_path=SQLITE_PATH,
+    ) as con:
         report = run_walkforward_replay_v3(
             con=con,
             sde_meta_df=sde_meta_df,
@@ -1208,8 +1184,6 @@ def main() -> None:
                 with open(args.opt_out, "w", encoding="utf-8") as f:
                     json.dump(serializable, f, indent=2)
                 print(f"[+] Wrote optimization report to {args.opt_out}")
-    finally:
-        con.close()
 
 
 if __name__ == "__main__":

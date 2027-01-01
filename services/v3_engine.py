@@ -679,7 +679,6 @@ def _v3_allocate_desk_rows(
     quiet: bool = False,
     return_ledgers: bool = False,
 ) -> tuple[float, list[int]] | tuple[float, list[int], list[dict]]:
-    as_of_date = normalize_as_of_date(as_of_date)
     ledger_rows: list[dict] = []
     allocated_cap = 0.0
     new_claimed_ids: list[int] = []
@@ -719,7 +718,7 @@ def _v3_allocate_desk_rows(
         spike_ratio, _ = detect_volume_spike_7d(row, desk_type=desk.desk_type)
         allocated_cap += sizing["capital"]
         new_claimed_ids.append(tid)
-        ledger_rows.append({
+        entry = {
             "type_id": tid,
             "name": row["item_name"],
             "qty": sizing["qty"],
@@ -731,8 +730,10 @@ def _v3_allocate_desk_rows(
             "capital": round(sizing["capital"], 2),
             "profit": round(sizing["profit"], 2),
             "supply_class": str(row.get("supply_class") or "UNKNOWN"),
-            "as_of_date": as_of_date,
-        })
+        }
+        if as_of_date is not None:
+            entry["as_of_date"] = as_of_date
+        ledger_rows.append(entry)
 
         if allocated_cap >= (budget * BUDGET_FILL_STOP_RATIO):
             break
@@ -1021,7 +1022,7 @@ def _merge_universe_analytics(
 def v3_load_market_universe(
     qcfg: Any = UNIVERSE_QUERY_CONFIG,
     *,
-    as_of_date: datetime.date | None = None,
+    as_of_date: datetime.date | str | None = None,
     con: duckdb.DuckDBPyConnection | None = None,
     sde_meta_df: pd.DataFrame | None = None,
 ) -> pd.DataFrame:
