@@ -78,11 +78,10 @@ def apply_param_overrides(base_cfg: DeskProfile, params: dict[str, object]) -> D
 
 def build_cohort_forensics(
     df_trades: pd.DataFrame,
-    missed: list[dict],
     *,
     run_label: str = "",
 ) -> dict[str, pd.DataFrame]:
-    """Builds comparable cohort, status, repeat-item, and missed-blocker tables."""
+    """Builds lightweight cohort (desk_type x supply_class) and status-count rollup tables."""
     empty_cols_cohort = [
         "run_label", "desk_type", "supply_class", "orders", "filled", "fill_rate_pct",
         "deployed_M", "realized_M", "mtm_M", "open_mtm_M", "time_stop_M",
@@ -92,8 +91,6 @@ def build_cohort_forensics(
         return {
             "cohorts": pd.DataFrame(columns=empty_cols_cohort),
             "cohort_status": pd.DataFrame(),
-            "repeat_items": pd.DataFrame(),
-            "missed_blockers": pd.DataFrame(columns=["run_label", "desk", "supply_class", "blocker", "count", "missed_realized_M"]),
         }
 
     df = df_trades.copy()
@@ -149,44 +146,12 @@ def build_cohort_forensics(
         )
         cohort_status_df.insert(0, "run_label", run_label)
 
-        rep = (
-            filled_all.groupby(["desk_type", "supply_class", "type_id", "name"], dropna=False)
-            .agg(
-                fills=("status", "count"),
-                stops=("status", lambda s: int((s == "TIME_STOP").sum())),
-                open_mtm=("status", lambda s: int((s == "OPEN_MTM").sum())),
-                realized_M=("realized_pnl", lambda s: round(float(s.sum()) / 1e6, 2)),
-                mtm_M=("mtm_pnl", lambda s: round(float(s.sum()) / 1e6, 2)),
-            )
-            .reset_index()
-        )
-        repeat_df = rep[rep["fills"] >= 2].sort_values(["mtm_M", "stops"], ascending=[True, False])
-        repeat_df.insert(0, "run_label", run_label)
     else:
         cohort_status_df = pd.DataFrame()
-        repeat_df = pd.DataFrame()
-
-    if missed:
-        m_df = pd.DataFrame(missed)
-        m_df["realized_pnl"] = pd.to_numeric(m_df.get("realized_pnl", 0), errors="coerce").fillna(0.0)
-        missed_blk_df = (
-            m_df.groupby(["desk", "supply_class", "blocker"], dropna=False)
-            .agg(
-                count=("type_id", "count"),
-                missed_realized_M=("realized_pnl", lambda s: round(float(s.sum()) / 1e6, 2)),
-            )
-            .reset_index()
-            .sort_values("missed_realized_M", ascending=False)
-        )
-        missed_blk_df.insert(0, "run_label", run_label)
-    else:
-        missed_blk_df = pd.DataFrame(columns=["run_label", "desk", "supply_class", "blocker", "count", "missed_realized_M"])
 
     return {
         "cohorts": cohorts_df,
         "cohort_status": cohort_status_df,
-        "repeat_items": repeat_df,
-        "missed_blockers": missed_blk_df,
     }
 
 
@@ -199,7 +164,6 @@ def export_cohort_forensics(
     """Writes a single combined cohort JSON artifact keyed by run_label."""
     tables = build_cohort_forensics(
         report.get("trades", pd.DataFrame()),
-        report.get("missed", []),
         run_label=run_label,
     )
     root = os.path.splitext(base_out_path)[0]
@@ -412,7 +376,7 @@ def simulate_trade_trajectory(
     last_exit_day: int | None = None
     total_net_proceeds = 0.0
     status = "UNFILLED"
-
+    hit_target = False
     for day_idx, bar in enumerate(future_bars, start=1):
         low = float(bar.get("lowest") or 0.0)
         high = float(bar.get("highest") or 0.0)
@@ -439,6 +403,7 @@ def simulate_trade_trajectory(
         days_held = day_idx - first_fill_day
 
         if eligible_to_sell > 0 and high >= target_sell:
+            hit_target = True
             sell_cap = max(1, int(vol * fill_participation))
             sell_now = min(eligible_to_sell, sell_cap)
             sold_qty += sell_now
@@ -498,7 +463,10 @@ def simulate_trade_trajectory(
     mtm_proceeds = unsold_qty * calc_net_proceeds(last_avg)
 
     if status == "UNFILLED":
-        status = "OPEN_MTM" if unsold_qty > 0 else "TARGET_HIT"
+        if unsold_qty > 0:
+            status = "TARGET_HIT" if hit_target else "OPEN_MTM"
+        else:
+            status = "TARGET_HIT"
 
     realized_pnl = (total_net_proceeds - (sold_qty * unit_cost)) if sold_qty > 0 else 0.0
     total_pnl = (total_net_proceeds + mtm_proceeds) - deployed_capital
@@ -1078,7 +1046,6 @@ def main() -> None:
     parser.add_argument("--opt-trials", type=int, default=40, help="Max trials per desk (default: 40)")
     parser.add_argument("--holdout-snapshots", type=int, default=2, help="Trailing snapshots reserved for holdout validation")
     parser.add_argument("--opt-out", type=str, default="", help="Optional JSON output path for optimization summary")
-    parser.add_argument("--cohorts", action="store_true", help="Print cohort forensics and repeat-item tables")
     parser.add_argument(
         "--force-desk",
         type=str,
@@ -1122,14 +1089,10 @@ def main() -> None:
         )
         cohort_json = export_cohort_forensics(report, trades_out, run_label=run_label)
         print(f"[+] Wrote cohort summary -> {cohort_json}")
-        if args.cohorts:
-            tables = build_cohort_forensics(report["trades"], report["missed"], run_label=run_label)
-            if not tables["cohorts"].empty:
-                print("\n=== COHORT FORENSICS (DESK x SUPPLY_CLASS) ===")
-                print(tables["cohorts"].to_string(index=False))
-            if not tables["repeat_items"].empty:
-                print("\n=== REPEAT ITEMS (FILLS >= 2, WORST MTM FIRST) ===")
-                print(tables["repeat_items"].head(15).to_string(index=False))
+        tables = build_cohort_forensics(report["trades"], run_label=run_label)
+        if not tables["cohorts"].empty:
+            print("\n=== COHORT ROLLUP (DESK x SUPPLY_CLASS) ===")
+            print(tables["cohorts"].to_string(index=False))
         if args.optimize:
             snapshots = report["snapshots"]
             holdout_n = min(max(0, args.holdout_snapshots), max(0, len(snapshots) - 1))
