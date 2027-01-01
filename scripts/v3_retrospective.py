@@ -22,7 +22,9 @@ import datetime
 import itertools
 import json
 import os
+import pickle
 import sys
+import time
 
 import duckdb
 import pandas as pd
@@ -188,7 +190,59 @@ def _resolve_profiles(overrides: dict[str, DeskProfile] | None = None) -> dict[s
     return profiles
 
 
-def score_desk_trades(df_desk_trades: pd.DataFrame) -> dict:
+def deduplicate_overlapping_trades(df_trades: pd.DataFrame) -> pd.DataFrame:
+    """Collapses overlapping (type_id) trade windows so repeat snapshots don't double-count an active episode."""
+    if df_trades is None or df_trades.empty:
+        return df_trades
+    if not {"type_id", "as_of_date"}.issubset(df_trades.columns):
+        return df_trades
+
+    n = len(df_trades)
+    dts = pd.to_datetime(df_trades["as_of_date"], errors="coerce").dt.date.tolist()
+    tids = df_trades["type_id"].tolist()
+    filled_vals = (
+        pd.to_numeric(df_trades["filled_qty"], errors="coerce").fillna(0.0).tolist()
+        if "filled_qty" in df_trades.columns
+        else [0.0] * n
+    )
+    exit_vals = df_trades["exit_day"].tolist() if "exit_day" in df_trades.columns else [None] * n
+    cycle_vals = (
+        df_trades["natural_cycle_days"].tolist()
+        if "natural_cycle_days" in df_trades.columns
+        else [14] * n
+    )
+
+    order = sorted(
+        range(n),
+        key=lambda i: (1, datetime.date.max) if (dts[i] is None or pd.isna(dts[i])) else (0, dts[i]),
+    )
+
+    keep_pos: list[int] = []
+    active_until: dict[int, datetime.date] = {}
+
+    for i in order:
+        dt = dts[i]
+        if dt is None or pd.isna(dt):
+            keep_pos.append(i)
+            continue
+        tid = int(tids[i])
+        if tid in active_until and dt <= active_until[tid]:
+            continue
+        keep_pos.append(i)
+
+        if float(filled_vals[i]) > 0.0:
+            exit_day = exit_vals[i]
+            if exit_day is not None and pd.notna(exit_day):
+                hold_offset = int(round(float(exit_day)))
+            else:
+                cycle = cycle_vals[i]
+                hold_offset = int(round(float(cycle))) if cycle is not None and pd.notna(cycle) else 14
+            active_until[tid] = dt + datetime.timedelta(days=max(1, hold_offset))
+
+    return df_trades.iloc[keep_pos]
+
+
+def score_desk_trades(df_desk_trades: pd.DataFrame, *, deduplicate: bool = True) -> dict:
     if df_desk_trades.empty:
         return {
             "orders": 0,
@@ -201,6 +255,9 @@ def score_desk_trades(df_desk_trades: pd.DataFrame) -> dict:
             "stop_rate": 0.0,
             "score": float("-inf"),
         }
+
+    if deduplicate:
+        df_desk_trades = deduplicate_overlapping_trades(df_desk_trades)
 
     filled = df_desk_trades[df_desk_trades["filled_qty"] > 0]
     n_orders = len(df_desk_trades)
@@ -705,6 +762,14 @@ def audit_missed_winners_v3(
     return missed_records
 
 
+def _profile_signature(profiles: dict[str, DeskProfile], budget: float) -> str:
+    payload = {
+        "budget": round(float(budget), 2),
+        "profiles": {d: dataclasses.asdict(profiles[d]) for d in DESK_ORDER if d in profiles},
+    }
+    return json.dumps(payload, sort_keys=True, default=str)
+
+
 def prepare_replay_snapshots_v3(
     con: duckdb.DuckDBPyConnection,
     sde_meta_df: pd.DataFrame | None = None,
@@ -713,12 +778,34 @@ def prepare_replay_snapshots_v3(
     horizon_days: int = 14,
     sqlite_path: str = SQLITE_PATH,
     duckdb_path: str = DUCKDB_PATH,
+    *,
+    use_cache: bool = True,
+    cache_dir: str = os.path.join("data", "cache", "v3_replay"),
 ) -> list[Snapshot]:
     max_date_row = con.execute("SELECT MAX(date) FROM forge_market_history").fetchone()
     if not max_date_row or max_date_row[0] is None:
         raise RuntimeError("forge_market_history is empty; run scripts/sync_market_data.py first.")
 
+    t0 = time.perf_counter()
     max_date = pd.to_datetime(max_date_row[0]).date()
+    cache_path: str | None = None
+    if use_cache and sde_meta_df is None and duckdb_path == DUCKDB_PATH:
+        cache_path = os.path.join(
+            cache_dir,
+            f"snapshots_{max_date}_{days_back}_{step_days}_{horizon_days}.pkl",
+        )
+        if os.path.exists(cache_path):
+            try:
+                with open(cache_path, "rb") as f:
+                    cached = pickle.load(f)
+                print(
+                    f"[+] Loaded {len(cached)} cached replay snapshots from {cache_path} "
+                    f"({time.perf_counter() - t0:.2f}s)"
+                )
+                return cached
+            except Exception as exc:
+                print(f"[!] Snapshot cache read failed ({exc}); rebuilding...")
+
     latest_eval_date = max_date - datetime.timedelta(days=horizon_days)
     earliest_eval_date = latest_eval_date - datetime.timedelta(days=max(0, days_back - horizon_days))
 
@@ -736,9 +823,27 @@ def prepare_replay_snapshots_v3(
         df_pit = v3_load_market_universe(as_of_date=dt_str, con=con, sde_meta_df=sde_meta_df)
         if df_pit.empty:
             continue
-        bars_map = fetch_forward_bars_map(con, dt_str, horizon_days)
         df_enr = enrich_universe_fundamentals(df_pit, sqlite_path, duckdb_path)
+        eligible_ids = df_enr.loc[
+            pd.to_numeric(df_enr["daily_vol_30d"], errors="coerce").fillna(0.0) > 0.0,
+            "type_id",
+        ].astype(int).unique().tolist()
+        bars_map = fetch_forward_bars_map(con, dt_str, horizon_days, type_ids=eligible_ids)
         snapshots.append((dt_str, df_enr, bars_map))
+
+    if cache_path is not None:
+        os.makedirs(cache_dir, exist_ok=True)
+        tmp_path = f"{cache_path}.{os.getpid()}.tmp"
+        with open(tmp_path, "wb") as f:
+            pickle.dump(snapshots, f, protocol=pickle.HIGHEST_PROTOCOL)
+        os.replace(tmp_path, cache_path)
+        print(
+            f"[+] Cached {len(snapshots)} replay snapshots to {cache_path} "
+            f"({time.perf_counter() - t0:.2f}s)"
+        )
+    else:
+        print(f"[*] Built {len(snapshots)} replay snapshots ({time.perf_counter() - t0:.2f}s)")
+
     return snapshots
 
 
@@ -749,11 +854,20 @@ def evaluate_profiles_v3(
     *,
     debug_desks: bool = False,
     include_missed: bool = True,
+    sim_memo: dict[tuple[str, str], list[dict]] | None = None,
+    timing_acc: dict[str, float] | None = None,
 ) -> tuple[list[dict], list[dict]]:
     trade_logs: list[dict] = []
     missed_all: list[dict] = []
+    sig = _profile_signature(profiles, budget) if sim_memo is not None else ""
 
     for dt_str, df_enr, bars_map in snapshots:
+        memo_key = (dt_str, sig)
+        if sim_memo is not None and memo_key in sim_memo and not include_missed:
+            trade_logs.extend(sim_memo[memo_key])
+            continue
+
+        t_wf0 = time.perf_counter()
         picks = simulate_v3_on_enriched(
             df_enr,
             total_budget=budget,
@@ -761,20 +875,35 @@ def evaluate_profiles_v3(
             debug_desks=debug_desks,
             profile_overrides=profiles,
         )
+        t_wf1 = time.perf_counter()
+        if timing_acc is not None:
+            timing_acc["waterfall"] = timing_acc.get("waterfall", 0.0) + (t_wf1 - t_wf0)
 
-        for p in picks:
-            cfg = profiles[p["desk_type"]]
-            hold_days = int(round(p["natural_cycle_days"]))
-            sim = simulate_trade_trajectory(
-                future_bars=bars_map.get(p["type_id"], []),
-                qty=p["qty"],
-                target_buy=p["target_buy"],
-                target_sell=p["target_sell"],
-                max_hold_days=hold_days,
-                take_profit_days=cfg.take_profit_days,
-                take_profit_roi=cfg.take_profit_roi,
-            )
-            trade_logs.append({**p, "as_of_date": dt_str, **sim})
+        if sim_memo is not None and memo_key in sim_memo:
+            sim_rows = sim_memo[memo_key]
+        else:
+            t_sim0 = time.perf_counter()
+            sim_rows = []
+            for p in picks:
+                cfg = profiles[p["desk_type"]]
+                hold_days = int(round(p["natural_cycle_days"]))
+                sim = simulate_trade_trajectory(
+                    future_bars=bars_map.get(p["type_id"], []),
+                    qty=p["qty"],
+                    target_buy=p["target_buy"],
+                    target_sell=p["target_sell"],
+                    max_hold_days=hold_days,
+                    take_profit_days=cfg.take_profit_days,
+                    take_profit_roi=cfg.take_profit_roi,
+                )
+                sim_rows.append({**p, "as_of_date": dt_str, **sim})
+            t_sim1 = time.perf_counter()
+            if timing_acc is not None:
+                timing_acc["sim"] = timing_acc.get("sim", 0.0) + (t_sim1 - t_sim0)
+            if sim_memo is not None:
+                sim_memo[memo_key] = sim_rows
+
+        trade_logs.extend(sim_rows)
 
         if include_missed:
             missed_all.extend(
@@ -832,17 +961,21 @@ def optimize_desks_loop_v3(
     target_desks = desks or list(DESK_ORDER)
     active_profiles = _apply_forced_desk_ratio(copy.deepcopy(DESK_PROFILES), force_desk)
     results: dict[str, dict] = {}
+    sim_memo: dict[tuple[str, str], list[dict]] = {}
+    timing_acc: dict[str, float] = {"waterfall": 0.0, "sim": 0.0, "score": 0.0}
 
     for desk in target_desks:
         grid = grids.get(desk, {}) if grids else build_desk_param_grid(desk, active_profiles)
 
         base_trades, _ = evaluate_profiles_v3(
             snapshots, budget, active_profiles,
-            debug_desks=False, include_missed=False,
+            debug_desks=False, include_missed=False, sim_memo=sim_memo, timing_acc=timing_acc,
         )
+        t_sc0 = time.perf_counter()
         baseline_metrics = score_desk_trades(
             pd.DataFrame([t for t in base_trades if t["desk_type"] == desk]),
         )
+        timing_acc["score"] += time.perf_counter() - t_sc0
 
         best_score = baseline_metrics["score"]
         best_params: dict[str, object] = {}
@@ -862,11 +995,13 @@ def optimize_desks_loop_v3(
 
             trial_trades, _ = evaluate_profiles_v3(
                 snapshots, budget, trial_profiles,
-                debug_desks=False, include_missed=False,
+                debug_desks=False, include_missed=False, sim_memo=sim_memo, timing_acc=timing_acc,
             )
+            t_sc1 = time.perf_counter()
             metrics = score_desk_trades(
                 pd.DataFrame([t for t in trial_trades if t["desk_type"] == desk]),
             )
+            timing_acc["score"] += time.perf_counter() - t_sc1
 
             if metrics["score"] > best_score:
                 best_score = metrics["score"]
@@ -884,6 +1019,10 @@ def optimize_desks_loop_v3(
             "profile": best_profile,
         }
 
+    print(
+        f"[timing] optimize: waterfall={timing_acc['waterfall']:.2f}s | "
+        f"sim={timing_acc['sim']:.2f}s | score/dedup={timing_acc['score']:.2f}s"
+    )
     return results
 
 
@@ -898,6 +1037,7 @@ def run_walkforward_replay_v3(
     duckdb_path: str = DUCKDB_PATH,
     debug_desks: bool = True,
     profile_overrides: dict[str, DeskProfile] | None = None,
+    use_cache: bool = True,
 ) -> dict:
     snapshots = prepare_replay_snapshots_v3(
         con=con,
@@ -907,11 +1047,16 @@ def run_walkforward_replay_v3(
         horizon_days=horizon_days,
         sqlite_path=sqlite_path,
         duckdb_path=duckdb_path,
+        use_cache=use_cache,
     )
     profiles = _resolve_profiles(profile_overrides)
+    timing_acc: dict[str, float] = {"waterfall": 0.0, "sim": 0.0}
     trade_logs, missed_all = evaluate_profiles_v3(
         snapshots, budget, profiles,
-        debug_desks=debug_desks, include_missed=True,
+        debug_desks=debug_desks, include_missed=True, timing_acc=timing_acc,
+    )
+    print(
+        f"[timing] replay: waterfall={timing_acc['waterfall']:.2f}s | sim={timing_acc['sim']:.2f}s"
     )
 
     return {
@@ -983,6 +1128,17 @@ def print_replay_report_v3(report: dict) -> None:
         f"Realized P&L: {realized_all/1e9:>+7.2f}B ({roi_all:>+6.2f}% ROI) | Total MTM P&L: {mtm_all/1e9:>+7.2f}B"
     )
 
+    df_dedup = deduplicate_overlapping_trades(df_trades)
+    filled_dedup = df_dedup[df_dedup["filled_qty"] > 0]
+    dep_d = float(filled_dedup["deployed_capital"].sum())
+    real_d = float(filled_dedup["realized_pnl"].sum())
+    mtm_d = float(filled_dedup["mtm_pnl"].sum())
+    roi_d = (real_d / dep_d * 100.0) if dep_d > 0 else 0.0
+    print(
+        f"  DEDUPED : {len(filled_dedup):>4}/{len(df_dedup):<4} filled | Deployed: {dep_d/1e9:>7.2f}B | "
+        f"Realized P&L: {real_d/1e9:>+7.2f}B ({roi_d:>+6.2f}% ROI) | Total MTM P&L: {mtm_d/1e9:>+7.2f}B"
+    )
+
     if not filled_all.empty:
         losers = filled_all.sort_values(by="mtm_pnl", ascending=True).head(15)
         print("\n=== TOP 15 BIGGEST LOSSES (BY TOTAL MTM P&L) ===")
@@ -1046,6 +1202,7 @@ def main() -> None:
     parser.add_argument("--opt-trials", type=int, default=40, help="Max trials per desk (default: 40)")
     parser.add_argument("--holdout-snapshots", type=int, default=2, help="Trailing snapshots reserved for holdout validation")
     parser.add_argument("--opt-out", type=str, default="", help="Optional JSON output path for optimization summary")
+    parser.add_argument("--no-cache", action="store_true", help="Rebuild replay snapshots instead of loading from disk cache")
     parser.add_argument(
         "--force-desk",
         type=str,
@@ -1063,7 +1220,6 @@ def main() -> None:
     ) as con:
         report = run_walkforward_replay_v3(
             con=con,
-            sde_meta_df=sde_meta_df,
             days_back=args.days_back,
             step_days=args.step_days,
             horizon_days=args.horizon_days,
@@ -1072,6 +1228,7 @@ def main() -> None:
             duckdb_path=DUCKDB_PATH,
             debug_desks=not args.quiet_desks,
             profile_overrides=active_profiles,
+            use_cache=not args.no_cache,
         )
         print_replay_report_v3(report)
         trades_out = (

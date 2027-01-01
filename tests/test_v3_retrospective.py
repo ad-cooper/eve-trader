@@ -154,3 +154,68 @@ def test_desk_param_grid_and_optimization_loop_respects_baseline(monkeypatch):
     )
     assert opt["evergreen"]["best_params"] == {}
     assert opt["evergreen"]["metrics"]["score"] == opt["evergreen"]["baseline_metrics"]["score"]
+
+
+def test_deduplicate_overlapping_trades_collapses_active_episodes():
+    df = pd.DataFrame([
+        # Episode 1 for 901: opens 2026-10-01, exits in 8 days (active through 2026-10-09)
+        {
+            "as_of_date": "2026-10-01",
+            "desk_type": "tactical",
+            "type_id": 901,
+            "filled_qty": 2,
+            "exit_day": 8,
+            "natural_cycle_days": 10,
+            "deployed_capital": 100e6,
+            "realized_pnl": -10e6,
+            "mtm_pnl": -10e6,
+            "status": "TIME_STOP",
+        },
+        # Overlaps with Episode 1 (2026-10-06 <= 2026-10-09) -> dropped
+        {
+            "as_of_date": "2026-10-06",
+            "desk_type": "tactical",
+            "type_id": 901,
+            "filled_qty": 2,
+            "exit_day": 8,
+            "natural_cycle_days": 10,
+            "deployed_capital": 100e6,
+            "realized_pnl": -10e6,
+            "mtm_pnl": -10e6,
+            "status": "TIME_STOP",
+        },
+        # Non-overlapping Episode 2 for 901 (2026-10-10 > 2026-10-09) -> kept
+        {
+            "as_of_date": "2026-10-10",
+            "desk_type": "tactical",
+            "type_id": 901,
+            "filled_qty": 2,
+            "exit_day": 4,
+            "natural_cycle_days": 10,
+            "deployed_capital": 100e6,
+            "realized_pnl": 15e6,
+            "mtm_pnl": 15e6,
+            "status": "TARGET_HIT",
+        },
+        # Independent type_id 902 on overlapping date -> kept
+        {
+            "as_of_date": "2026-10-06",
+            "desk_type": "evergreen",
+            "type_id": 902,
+            "filled_qty": 1,
+            "exit_day": 3,
+            "natural_cycle_days": 5,
+            "deployed_capital": 50e6,
+            "realized_pnl": 5e6,
+            "mtm_pnl": 5e6,
+            "status": "TARGET_HIT",
+        },
+    ])
+
+    deduped = retro.deduplicate_overlapping_trades(df)
+    assert len(deduped) == 3
+    assert deduped[deduped["type_id"] == 901]["as_of_date"].tolist() == ["2026-10-01", "2026-10-10"]
+
+    scored = retro.score_desk_trades(df[df["type_id"] == 901])
+    assert scored["orders"] == 2
+    assert scored["realized_pnl"] == 5e6
