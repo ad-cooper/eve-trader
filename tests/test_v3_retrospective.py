@@ -28,8 +28,17 @@ def test_causal_trade_trajectory_prevents_prefill_spike_and_handles_timestop():
         {"lowest": 88.0, "highest": 91.0, "average": 89.0, "volume": 50},
         {"lowest": 85.0, "highest": 88.0, "average": 86.0, "volume": 50},
     ]
-    ts_res = retro.simulate_trade_trajectory(
+    open_res = retro.simulate_trade_trajectory(
         down_bars, qty=5, target_buy=100.0, target_sell=115.0, max_hold_days=3
+    )
+    assert open_res["status"] == "OPEN_MTM"
+    assert open_res["sold_qty"] == 0
+    assert open_res["realized_pnl"] == 0.0
+    assert open_res["mtm_pnl"] < 0
+
+    ts_res = retro.simulate_trade_trajectory(
+        down_bars, qty=5, target_buy=100.0, target_sell=115.0, max_hold_days=3,
+        keep_listed_until_sold=False,
     )
     assert ts_res["status"] == "TIME_STOP"
     assert ts_res["exit_day"] == 4

@@ -409,6 +409,7 @@ def simulate_trade_trajectory(
     take_profit_roi: float = 2.0,
     buy_window_days: int | None = None,
     fill_participation: float = 0.25,
+    keep_listed_until_sold: bool = True,
 ) -> dict:
     """Chronologically simulates a limit buy and exit trajectory over subsequent daily OHLCV bars."""
     if qty <= 0 or target_buy <= 0 or target_sell <= 0 or not future_bars:
@@ -493,7 +494,7 @@ def simulate_trade_trajectory(
                     break
                 continue
 
-        if days_held >= max_hold_days and eligible_to_sell > 0:
+        if not keep_listed_until_sold and days_held >= max_hold_days and eligible_to_sell > 0:
             liq_price = avg if avg > 0 else (low if low > 0 else target_buy)
             sold_qty += eligible_to_sell
             total_net_proceeds += eligible_to_sell * calc_net_proceeds(liq_price)
@@ -856,10 +857,11 @@ def evaluate_profiles_v3(
     include_missed: bool = True,
     sim_memo: dict[tuple[str, str], list[dict]] | None = None,
     timing_acc: dict[str, float] | None = None,
+    keep_listed_until_sold: bool = True,
 ) -> tuple[list[dict], list[dict]]:
     trade_logs: list[dict] = []
     missed_all: list[dict] = []
-    sig = _profile_signature(profiles, budget) if sim_memo is not None else ""
+    sig = f"{_profile_signature(profiles, budget)}|{int(keep_listed_until_sold)}" if sim_memo is not None else ""
 
     for dt_str, df_enr, bars_map in snapshots:
         memo_key = (dt_str, sig)
@@ -895,6 +897,7 @@ def evaluate_profiles_v3(
                     max_hold_days=hold_days,
                     take_profit_days=cfg.take_profit_days,
                     take_profit_roi=cfg.take_profit_roi,
+                    keep_listed_until_sold=keep_listed_until_sold,
                 )
                 sim_rows.append({**p, "as_of_date": dt_str, **sim})
             t_sim1 = time.perf_counter()
@@ -957,6 +960,7 @@ def optimize_desks_loop_v3(
     opt_mode: str = "coord",
     sequential_lock: bool = True,
     force_desk: str = "",
+    keep_listed_until_sold: bool = True,
 ) -> dict[str, dict]:
     target_desks = desks or list(DESK_ORDER)
     active_profiles = _apply_forced_desk_ratio(copy.deepcopy(DESK_PROFILES), force_desk)
@@ -970,6 +974,7 @@ def optimize_desks_loop_v3(
         base_trades, _ = evaluate_profiles_v3(
             snapshots, budget, active_profiles,
             debug_desks=False, include_missed=False, sim_memo=sim_memo, timing_acc=timing_acc,
+            keep_listed_until_sold=keep_listed_until_sold,
         )
         t_sc0 = time.perf_counter()
         baseline_metrics = score_desk_trades(
@@ -996,6 +1001,7 @@ def optimize_desks_loop_v3(
             trial_trades, _ = evaluate_profiles_v3(
                 snapshots, budget, trial_profiles,
                 debug_desks=False, include_missed=False, sim_memo=sim_memo, timing_acc=timing_acc,
+                keep_listed_until_sold=keep_listed_until_sold,
             )
             t_sc1 = time.perf_counter()
             metrics = score_desk_trades(
@@ -1038,6 +1044,7 @@ def run_walkforward_replay_v3(
     debug_desks: bool = True,
     profile_overrides: dict[str, DeskProfile] | None = None,
     use_cache: bool = True,
+    keep_listed_until_sold: bool = True,
 ) -> dict:
     snapshots = prepare_replay_snapshots_v3(
         con=con,
@@ -1054,6 +1061,7 @@ def run_walkforward_replay_v3(
     trade_logs, missed_all = evaluate_profiles_v3(
         snapshots, budget, profiles,
         debug_desks=debug_desks, include_missed=True, timing_acc=timing_acc,
+        keep_listed_until_sold=keep_listed_until_sold,
     )
     print(
         f"[timing] replay: waterfall={timing_acc['waterfall']:.2f}s | sim={timing_acc['sim']:.2f}s"
@@ -1067,9 +1075,9 @@ def run_walkforward_replay_v3(
     }
 
 
-def print_replay_report_v3(report: dict) -> None:
+def print_replay_report_v3(report: dict, *, show_raw: bool = False) -> None:
     eval_dates = report["eval_dates"]
-    df_trades: pd.DataFrame = report["trades"]
+    df_raw: pd.DataFrame = report["trades"]
     missed: list[dict] = report["missed"]
 
     print("\n" + "=" * 96)
@@ -1077,12 +1085,18 @@ def print_replay_report_v3(report: dict) -> None:
         print("POINT-IN-TIME WALK-FORWARD REPLAY [V3] (0 Decision Dates)")
         print("=" * 96)
         return
-    print(f"POINT-IN-TIME WALK-FORWARD REPLAY [V3] ({len(eval_dates)} Decision Dates: {eval_dates[0]} -> {eval_dates[-1]})")
+    mode_tag = "RAW OVERLAPPING" if show_raw else "DEDUPED EPISODES"
+    print(
+        f"POINT-IN-TIME WALK-FORWARD REPLAY [V3] "
+        f"({len(eval_dates)} Decision Dates: {eval_dates[0]} -> {eval_dates[-1]} | {mode_tag})"
+    )
     print("=" * 96)
 
-    if df_trades.empty:
+    if df_raw.empty:
         print("[!] No simulated trades generated in replay window.")
         return
+
+    df_trades = df_raw if show_raw else deduplicate_overlapping_trades(df_raw)
 
     header = (
         f"{'DESK':<10} | {'ORDERS':>6} | {'FILL %':>6} | {'HIT %':>6} | "
@@ -1123,20 +1137,10 @@ def print_replay_report_v3(report: dict) -> None:
     realized_all = float(filled_all["realized_pnl"].sum())
     mtm_all = float(filled_all["mtm_pnl"].sum())
     roi_all = (realized_all / deployed_all * 100.0) if deployed_all > 0 else 0.0
+    label = "RAW    " if show_raw else "DEDUPED"
     print(
-        f"  TOTAL   : {len(filled_all):>4}/{len(df_trades):<4} filled | Deployed: {deployed_all/1e9:>7.2f}B | "
+        f"  {label} : {len(filled_all):>4}/{len(df_trades):<4} filled | Deployed: {deployed_all/1e9:>7.2f}B | "
         f"Realized P&L: {realized_all/1e9:>+7.2f}B ({roi_all:>+6.2f}% ROI) | Total MTM P&L: {mtm_all/1e9:>+7.2f}B"
-    )
-
-    df_dedup = deduplicate_overlapping_trades(df_trades)
-    filled_dedup = df_dedup[df_dedup["filled_qty"] > 0]
-    dep_d = float(filled_dedup["deployed_capital"].sum())
-    real_d = float(filled_dedup["realized_pnl"].sum())
-    mtm_d = float(filled_dedup["mtm_pnl"].sum())
-    roi_d = (real_d / dep_d * 100.0) if dep_d > 0 else 0.0
-    print(
-        f"  DEDUPED : {len(filled_dedup):>4}/{len(df_dedup):<4} filled | Deployed: {dep_d/1e9:>7.2f}B | "
-        f"Realized P&L: {real_d/1e9:>+7.2f}B ({roi_d:>+6.2f}% ROI) | Total MTM P&L: {mtm_d/1e9:>+7.2f}B"
     )
 
     if not filled_all.empty:
@@ -1203,6 +1207,8 @@ def main() -> None:
     parser.add_argument("--holdout-snapshots", type=int, default=2, help="Trailing snapshots reserved for holdout validation")
     parser.add_argument("--opt-out", type=str, default="", help="Optional JSON output path for optimization summary")
     parser.add_argument("--no-cache", action="store_true", help="Rebuild replay snapshots instead of loading from disk cache")
+    parser.add_argument("--time-stop", action="store_true", help="Force TIME_STOP liquidation at max_hold_days instead of keeping filled stock listed until sold")
+    parser.add_argument("--show-raw", action="store_true", help="Show raw overlapping-snapshot totals instead of deduplicated episodes")
     parser.add_argument(
         "--force-desk",
         type=str,
@@ -1229,8 +1235,9 @@ def main() -> None:
             debug_desks=not args.quiet_desks,
             profile_overrides=active_profiles,
             use_cache=not args.no_cache,
+            keep_listed_until_sold=not args.time_stop,
         )
-        print_replay_report_v3(report)
+        print_replay_report_v3(report, show_raw=args.show_raw)
         trades_out = (
             (os.path.splitext(args.opt_out)[0] + "_trades.csv")
             if args.opt_out
@@ -1244,9 +1251,11 @@ def main() -> None:
             if args.opt_out
             else f"{args.force_desk or 'base'}_{args.days_back}d"
         )
-        cohort_json = export_cohort_forensics(report, trades_out, run_label=run_label)
+        cohort_trades = report["trades"] if args.show_raw else deduplicate_overlapping_trades(report["trades"])
+        cohort_report = {**report, "trades": cohort_trades}
+        cohort_json = export_cohort_forensics(cohort_report, trades_out, run_label=run_label)
         print(f"[+] Wrote cohort summary -> {cohort_json}")
-        tables = build_cohort_forensics(report["trades"], run_label=run_label)
+        tables = build_cohort_forensics(cohort_trades, run_label=run_label)
         if not tables["cohorts"].empty:
             print("\n=== COHORT ROLLUP (DESK x SUPPLY_CLASS) ===")
             print(tables["cohorts"].to_string(index=False))
@@ -1262,6 +1271,7 @@ def main() -> None:
                 max_trials_per_desk=args.opt_trials,
                 sequential_lock=True,
                 force_desk=args.force_desk,
+                keep_listed_until_sold=not args.time_stop,
             )
 
             opt_profiles = {d: res["profile"] for d, res in opt_results.items()}
@@ -1270,6 +1280,7 @@ def main() -> None:
                 h_trades, _ = evaluate_profiles_v3(
                     holdout_snaps, args.budget * 1e9, opt_profiles,
                     debug_desks=False, include_missed=False,
+                    keep_listed_until_sold=not args.time_stop,
                 )
                 for desk in DESK_ORDER:
                     holdout_summary[desk] = score_desk_trades(
