@@ -8,23 +8,25 @@ Bulk Market History Synchronizer (Archive Ingestion Engine)
 - Filters directly for The Forge (10000002) and ingests into DuckDB.
 """
 
-import os
+import argparse
 import bz2
-import json
 import datetime
+import json
+import os
+import sys
 import tempfile
 import duckdb
 import requests
 
-import sys
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
 from constants import (
     BASE_DUMP_URL,
     DUCKDB_PATH,
     EMPTY_DUMP_CACHE,
-    REGION_THE_FORGE
+    REGION_THE_FORGE,
 )
+
 
 def _load_pending_cache() -> dict:
     if os.path.exists(EMPTY_DUMP_CACHE):
@@ -89,15 +91,15 @@ def get_missing_dates(con):
     return missing
 
 
-def ingest_day(con, day: datetime.date):
+def ingest_day(con, day: datetime.date, *, ignore_cache: bool = False):
     year = day.strftime("%Y")
     date_str = day.strftime("%Y-%m-%d")
     url = f"{BASE_DUMP_URL}/{year}/market-history-{date_str}.csv.bz2"
 
     pending_cache = _load_pending_cache()
-    cached_meta = pending_cache.get(date_str) or {}
+    cached_meta = {} if ignore_cache else (pending_cache.get(date_str) or {})
 
-    headers = {"User-Agent": "EVE-Market-Sync/2.0"}
+    headers = {"User-Agent": "EVE-Market-Sync/2.1"}
     if cached_meta.get("etag"):
         headers["If-None-Match"] = cached_meta["etag"]
     elif cached_meta.get("last_modified"):
@@ -113,7 +115,7 @@ def ingest_day(con, day: datetime.date):
         if resp.status_code == 404:
             print(f"[-] Dump for {date_str} is not yet available on archive (404).")
             return False
-        elif resp.status_code != 200:
+        if resp.status_code != 200:
             print(f"[-] HTTP error {resp.status_code} fetching dump for {date_str}.")
             return False
 
@@ -128,7 +130,7 @@ def ingest_day(con, day: datetime.date):
         # Ingest uncompressed CSV using DuckDB native reader
         query = f"""
             INSERT OR REPLACE INTO forge_market_history
-            SELECT 
+            SELECT
                 CAST(date AS DATE) AS date,
                 CAST(type_id AS INTEGER) AS type_id,
                 CAST(average AS DOUBLE) AS average,
@@ -136,8 +138,8 @@ def ingest_day(con, day: datetime.date):
                 CAST(lowest AS DOUBLE) AS lowest,
                 CAST(volume AS BIGINT) AS volume,
                 CAST(order_count AS BIGINT) AS order_count
-            FROM read_csv('{tmp_path}', 
-                          header=True, 
+            FROM read_csv('{tmp_path}',
+                          header=True,
                           auto_detect=True)
             WHERE region_id = {REGION_THE_FORGE};
         """
@@ -171,18 +173,41 @@ def ingest_day(con, day: datetime.date):
         return False
 
 
+def _parse_args():
+    parser = argparse.ArgumentParser(description="Sync Everef Forge market history.")
+    parser.add_argument(
+        "--ignore-cache",
+        action="store_true",
+        help="Ignore cached ETag/Last-Modified headers for pending dumps.",
+    )
+    parser.add_argument(
+        "--dates",
+        nargs="*",
+        default=[],
+        help="Optional explicit YYYY-MM-DD dates to ingest directly.",
+    )
+    return parser.parse_args()
+
+
 def main():
+    args = _parse_args()
     con = get_db_connection()
-    missing_dates = get_missing_dates(con)
 
-    if not missing_dates:
-        print("[+] Database is already up to date with the latest available market history.")
-        con.close()
-        return
+    if args.dates:
+        target_dates = [datetime.date.fromisoformat(d) for d in args.dates]
+        print(f"[+] Ingesting {len(target_dates)} explicit date(s)...")
+        for day in target_dates:
+            ingest_day(con, day, ignore_cache=args.ignore_cache)
+    else:
+        missing_dates = get_missing_dates(con)
+        if not missing_dates:
+            print("[+] Database is already up to date with the latest available market history.")
+            con.close()
+            return
 
-    print(f"[+] Found {len(missing_dates)} missing day(s) to sync ({missing_dates[0]} to {missing_dates[-1]}).")
-    for day in missing_dates:
-        ingest_day(con, day)
+        print(f"[+] Found {len(missing_dates)} missing day(s) to sync ({missing_dates[0]} to {missing_dates[-1]}).")
+        for day in missing_dates:
+            ingest_day(con, day, ignore_cache=args.ignore_cache)
 
     total_rows = con.execute("SELECT COUNT(*) FROM forge_market_history;").fetchone()[0]
     latest = con.execute("SELECT MAX(date) FROM forge_market_history;").fetchone()[0]
