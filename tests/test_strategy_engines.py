@@ -26,7 +26,7 @@ def _make_v3_universe_df() -> pd.DataFrame:
             "item_name": "Gila",
             "group_name": "Cruiser",
             "category_name": "Ship",
-            "supply_class": "MANUFACTURED",
+            "supply_class": "LP_FACTION",
             "supply_elasticity": 0.6,
             "total_history_days": 120,
             "active_days_30d": 28,
@@ -164,37 +164,6 @@ def test_hisec_freight_splitting_and_jf_bundling():
     assert bundles["contract_count"] == 2
     assert all(b["total_m3"] <= 350_000.0 for b in bundles["bundles"])
 
-
-def test_desk_profiles_fee_alignment_and_evergreen_floor():
-    hold = Desk.get_desk_profile("hold")
-    tac = Desk.get_desk_profile("tactical")
-    eg = Desk.get_desk_profile("evergreen")
-
-    assert tac.min_spread_pct >= 10.0
-    assert eg.min_spread_pct >= 12.0
-    assert hold.max_vwap_ratio_180d <= 0.94
-    assert tac.take_profit_days == 2 and tac.take_profit_roi == 5.985
-
-    act_hold, type_hold, price_hold = _resolve_unlisted_strategy(
-        desk="EVERGREEN",
-        unit_cost=100_000_000.0,
-        lowest_ask=106_000_000.0,
-        target_sell=110_000_000.0,
-        hold_meta={"days_held": 1, "is_expired": False},
-    )
-    assert type_hold == "hold"
-    assert "MARGIN FLOOR" in act_hold
-    assert price_hold >= 110_000_000.0
-
-    act_flip, type_flip, price_flip = _resolve_unlisted_strategy(
-        desk="EVERGREEN",
-        unit_cost=100_000_000.0,
-        lowest_ask=112_000_000.0,
-        target_sell=112_000_000.0,
-        hold_meta={"days_held": 0, "is_expired": False},
-    )
-    assert type_flip == "flip"
-    assert price_flip == 111_999_999.99
 
 
 def test_desk_profiles_calibrated_bounds():

@@ -84,16 +84,10 @@ class DeskSelectionConfig:
     min_bid_share_30d: float = 0.12
     edge_baseline_pct: float = 5.35
     max_effective_edge_pct: float = 45.0
-    swing_amp_min_pct: float = 14.0
     turnover_archetype_floor_m: float = 120.0
     non_archetype_min_dump_freq_pct: float = 45.0
-    tactical_min_daily_vol: float = 5.0
-    hold_min_daily_vol: float = 2.5
-    hold_min_active_days: int = 12
     hold_target_vwap180_mult: float = 0.96
     profit_velocity_elasticity_weight: float = 0.3
-    ask_cap_vwap30_mult: float = 1.40
-    dip_ratio_7d_30d: float = 0.78
 
 @dataclass(frozen=True)
 class DeskProfile:
@@ -113,11 +107,6 @@ class DeskProfile:
     price_col: str
     min_price_m: float
     max_price_m: float
-    min_turnover_m: float
-    min_spread_pct: float
-    min_dump_freq_pct: float = 0.0
-    min_daily_vol: float = 0.0
-    min_history_days: int = 0
     max_vwap_ratio_180d: float | None = None
     excluded_categories: tuple[str, ...] = ()
     pricing: DeskPricingConfig | None = None
@@ -142,9 +131,6 @@ DESK_PROFILES: dict[str, DeskProfile] = {
         price_col="price_m_180d",
         min_price_m=15.0,
         max_price_m=2500.0,
-        min_turnover_m=10.0,
-        min_spread_pct=8.0,
-        min_history_days=60,
         max_vwap_ratio_180d=0.9,
         excluded_categories=("Skill",),
         pricing=DeskPricingConfig(
@@ -174,9 +160,6 @@ DESK_PROFILES: dict[str, DeskProfile] = {
         price_col="price_m_30d",
         min_price_m=3.0,
         max_price_m=2500.0,
-        min_turnover_m=25.0,
-        min_spread_pct=10.125,
-        min_dump_freq_pct=35.0,
         pricing=DeskPricingConfig(
             fallback_low_ratio=0.94,
             fallback_bid_ratio=0.92,
@@ -202,9 +185,6 @@ DESK_PROFILES: dict[str, DeskProfile] = {
         price_col="price_m_30d",
         min_price_m=1.0,
         max_price_m=2500.0,
-        min_turnover_m=45.0,
-        min_spread_pct=13.0,
-        min_daily_vol=10.0,
         pricing=DeskPricingConfig(
             fallback_low_ratio=0.94,
             fallback_bid_ratio=0.92,

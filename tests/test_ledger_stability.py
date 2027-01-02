@@ -88,10 +88,8 @@ def test_v3_selection_pricing_and_sizing_on_eligible_universe(monkeypatch):
     assert sizing["qty"] >= 1
 
 def test_cross_desk_exclusivity_in_v3_candidate_selection():
-    eg_cfg = Desk.get_desk_profile("evergreen")
-    tac_cfg = Desk.get_desk_profile("tactical")
-    eg_spread = max(14.5, eg_cfg.min_spread_pct + 0.5)
-    eg_dump = max(0.0, tac_cfg.min_dump_freq_pct - 5.0)
+    eg_spread = 14.5
+    eg_dump = 20.0
 
     df = pd.DataFrame([
         _make_v3_row(

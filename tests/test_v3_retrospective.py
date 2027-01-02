@@ -120,51 +120,6 @@ def test_end_to_end_v3_replay_and_missed_winner_audit(tmp_path, monkeypatch):
         assert isinstance(m["blocker"], str) and len(m["blocker"]) > 0
 
 
-def test_desk_param_grid_and_optimization_loop_respects_baseline(monkeypatch):
-    base = copy.deepcopy(DESK_PROFILES)
-    for desk in ("hold", "tactical", "evergreen"):
-        grid = retro.build_desk_param_grid(desk, base)
-        assert grid
-        for path, vals in grid.items():
-            parts = path.split(".")
-            cur = base[desk] if len(parts) == 1 else getattr(base[desk], parts[0])
-            expected = getattr(cur, parts[-1])
-            if expected is not None:
-                assert expected in vals
-
-    updated = retro.apply_param_overrides(base["tactical"], {"min_margin": 11.5, "pricing.sell_vwap30_mult": 1.05})
-    assert updated.min_margin == 11.5
-    assert updated.pricing.sell_vwap30_mult == 1.05
-
-    monkeypatch.setattr(
-        retro,
-        "evaluate_profiles_v3",
-        lambda *args, **kwargs: (
-            [
-                {
-                    "desk_type": "evergreen",
-                    "filled_qty": 1,
-                    "deployed_capital": 100e6,
-                    "realized_pnl": 10e6,
-                    "mtm_pnl": 10e6,
-                    "status": "TARGET_HIT",
-                }
-            ],
-            [],
-        ),
-    )
-
-    opt = retro.optimize_desks_loop_v3(
-        snapshots=[],
-        budget=50e9,
-        desks=["evergreen"],
-        grids={"evergreen": {"min_margin": [6.5, 7.5]}},
-        max_trials_per_desk=2,
-    )
-    assert opt["evergreen"]["best_params"] == {}
-    assert opt["evergreen"]["metrics"]["score"] == opt["evergreen"]["baseline_metrics"]["score"]
-
-
 def test_deduplicate_overlapping_trades_collapses_active_episodes():
     df = pd.DataFrame([
         # Episode 1 for 901: opens 2026-10-01, exits in 8 days (active through 2026-10-09)

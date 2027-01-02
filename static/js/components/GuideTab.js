@@ -15,48 +15,48 @@ const PARAM_GROUPS = [
   },
   {
     id: 'liquidity_flow',
-    title: 'Market Depth & Share',
-    params: 'vol_pct · min_daily_vol · min_turnover_m · min_history_days',
+    title: 'Market Depth & V3 Risk Scaling',
+    params: 'vol_pct · v3.capturable_* · v3.risk_cv_14d_*',
     summary:
-      'Checks that the item actually trades enough to exit. vol_pct caps how much of daily volume you can take; turnover and history filter out thin or brand-new items.',
+      'Sizes lines from recent volume, bid share, and 14d volatility rather than static profile turnover/spread floors.',
     example:
-      'Example: 22% vol_pct on a 100-unit/day item means you size for at most ~22 units/day.',
+      'Example: 22% vol_pct on a 100-unit/day item caps baseline turnover scaling before V3 risk haircuts.',
   },
   {
-    id: 'margin_ladder',
-    title: 'Profit Floor Ladder',
-    params: 'cancel_floor → live_min_margin → min_margin',
+    id: 'margin_gate',
+    title: 'Entry Margin Gate',
+    params: 'min_margin · v3.margin_gate_factor · v3.realized_profit_factor',
     summary:
-      'Three net-margin checkpoints after fees: cancel_floor flags bad/compressed orders to pull, live_min_margin gates active order health, and min_margin gates new entries.',
+      'Applies V3 haircut/profit factors during sizing and checks expected net margin against the desk min_margin floor.',
     example:
-      'Example: 20% entry floor means you will not start a new Hold trade unless expected net margin clears 20%.',
+      'Example: 18% min_margin with 0.92× margin_gate_factor discounts optimistic paper margins before entry.',
   },
   {
     id: 'hold_180d',
-    title: 'Hold Discount & Exit Band (180d)',
-    params: 'max_vwap_ratio_180d · max_live_ask_vwap180_ratio · sell_vwap180_mult',
+    title: 'Hold Discount & Exit Anchor (180d)',
+    params: 'max_vwap_ratio_180d · sell_vwap180_mult · v3.hold_buy_p20_ratio',
     summary:
-      'Checks whether a Hold item is still cheap vs. its 6-month average (VWAP) and sets the 180d exit anchor. These are ceilings/rules, not a live price readout.',
+      'Checks whether a Hold item is discounted vs. its 180d VWAP and sets the 180d exit/entry anchors.',
     example:
-      'Example: max_vwap_ratio_180d ≤ 0.90 means the 30d average must be at or below 90% of the 180d average.',
+      'Example: max_vwap_ratio_180d ≤ 0.90 keeps Hold scoped to discounted FARMED_RNG / LP_FACTION lines.',
   },
   {
     id: 'swing_30d',
-    title: 'Short-Term Swing & Flow Gates',
-    params: 'sell_vwap30_mult · sell_vwap30_cap_mult · min_spread_pct · min_dump_freq_pct',
+    title: 'Short-Term Pricing & Guards',
+    params: 'sell_vwap30_mult · v3.p20_min_ratio · v3.buy_discount_ratio',
     summary:
-      'Measures whether an item moves enough for fast/swing desks: spread is the buy/sell gap, dump_freq is how often sellers dump below average, and mults set 30d exit targets.',
+      'Sets 30d exit multipliers and V3 buy floors/discounts for Tactical and Evergreen without legacy profile spread/dump gates.',
     example:
-      'Example: 35% dump_freq means dumps show up on roughly a third of tracked days.',
+      'Example: p20_min_ratio floors Tactical bids against recent lows before applying buy_discount_ratio.',
   },
   {
-    id: 'holding_window',
-    title: 'Time Limits & Take-Profit',
-    params: 'take_profit_days · take_profit_roi · max_hold_days',
+    id: 'supply_routing',
+    title: 'Supply-Class Desk Routing',
+    params: 'supply_class · excluded_categories · ratio',
     summary:
-      'Sets patience vs. exit discipline: an early profit-lock rule (ROI after N days) and the longest window before a trade hits a time-stop review.',
+      'Separates desks by supply archetype—MANUFACTURED for Evergreen, LP_FACTION / FARMED_RNG for Tactical, and discounted FARMED_RNG / LP_FACTION for Hold.',
     example:
-      'Example: TP 6.0% @ 2d locks gains early; max_hold_days caps how long capital stays tied up.',
+      'Example: unspent upstream budget cascades HOLD → TACTICAL → EVERGREEN.',
   },
 ];
 
@@ -64,27 +64,26 @@ const TOOLTIPS = {
   waterfall:
     'Desks fill in order HOLD → TACTICAL → EVERGREEN. Any cash a desk cannot spend rolls down to the next desk.',
   margin_gate_factor:
-    'Global V3 multiplier applied to margin checks before comparing against a desk floor (discounts optimistic paper margins).',
+    'Global V3 multiplier applied to margin checks before comparing against a desk min_margin floor.',
   realized_profit_factor:
     'Global V3 scaling factor applied to realized profit estimates in sizing/scoring.',
   primary_separator:
     'The main rule (or live rejection count when provided) that separates this desk from the others.',
   max_vwap_ratio_180d: `${PARAM_GROUPS[3].summary} ${PARAM_GROUPS[3].example}`,
-  min_dump_freq_pct: `${PARAM_GROUPS[4].summary} ${PARAM_GROUPS[4].example}`,
-  min_turnover_m:
-    'Minimum average daily ISK traded (in millions). Higher turnover means easier exits.',
-  margin_floors: `${PARAM_GROUPS[2].summary} ${PARAM_GROUPS[2].example}`,
-  line_cap_vol: `${PARAM_GROUPS[0].summary} ${PARAM_GROUPS[0].example} Also shows vol_pct (share of daily volume).`,
+  tactical_archetype:
+    'Tactical candidate selection focuses on LP_FACTION and FARMED_RNG supply classes with V3 loss/swing guards.',
+  evergreen_archetype:
+    'Evergreen candidate selection focuses on MANUFACTURED supply with V3 CV and ask-overshoot controls.',
+  margin_floor: `${PARAM_GROUPS[2].summary} ${PARAM_GROUPS[2].example}`,
+  line_cap_vol: `${PARAM_GROUPS[0].summary} ${PARAM_GROUPS[0].example} Also shows vol_pct.`,
   pricing_anchors:
-    'Reference multipliers used to set buy caps or sell targets relative to historical VWAP or live asks.',
-  spread_turn_vol: `${PARAM_GROUPS[4].summary} Paired with daily volume/turnover floors.`,
-  hold_tp_sell: `${PARAM_GROUPS[5].summary} ${PARAM_GROUPS[5].example}`,
+    'Reference multipliers used to set buy caps or sell targets relative to historical VWAP or V3 ratios.',
   v3_cv_fade:
-    'Volatility & ask-guard checks: CV measures how jumpy 14-day prices are; ask cap blocks chasing spiked asks.',
+    'Evergreen V3 stability & ask guards: 14d CV threshold and max ask overshoot ratio.',
   v3_p20_disc:
-    'Floor & discount checks: p20 is a low-price reference (20th percentile), and discount ratios require buying below baseline.',
+    'Tactical V3 anchors: p20 floor ratio, normal buy discount, and dump buy discount.',
   v3_dip_ask:
-    'Hold dip rule against p20 plus a cap so live asks cannot sit too high above the 180d baseline.',
+    'Hold V3 entry ratio against p20 / VWAP anchor.',
 };
 
 const pct = (v, d = 1) =>
@@ -152,10 +151,6 @@ export function GuideTab({ deskMetrics, deskProfiles, v3Globals, gateSeparators 
   const hldPricing = hld.pricing ?? {};
   const tacPricing = tac.pricing ?? {};
   const egPricing = eg.pricing ?? {};
-
-  const hldSel = hld.selection ?? {};
-  const tacSel = tac.selection ?? {};
-  const egSel = eg.selection ?? {};
 
   const hldV3 = hld.v3 ?? {};
   const tacV3 = tac.v3 ?? {};
@@ -229,23 +224,23 @@ export function GuideTab({ deskMetrics, deskProfiles, v3Globals, gateSeparators 
                   <//>
                 </td>
                 <td class="py-2 px-3 bg-purple-950/20">
-                  <${Tip} text=${TOOLTIPS.min_dump_freq_pct}>
-                    <strong class="text-purple-300">${primaryGate('tactical', `dump_freq ≥ ${pct(tac.min_dump_freq_pct)}`)}</strong>
+                  <${Tip} text=${TOOLTIPS.tactical_archetype}>
+                    <strong class="text-purple-300">${primaryGate('tactical', 'LP_FACTION / FARMED_RNG')}</strong>
                   <//>
                 </td>
                 <td class="py-2 pl-3 bg-cyan-950/20">
-                  <${Tip} text=${TOOLTIPS.min_turnover_m}>
-                    <strong class="text-eveCyan">${primaryGate('evergreen', `turnover ≥ ${num(eg.min_turnover_m, 0)}M/d`)}</strong>
+                  <${Tip} text=${TOOLTIPS.evergreen_archetype}>
+                    <strong class="text-eveCyan">${primaryGate('evergreen', 'MANUFACTURED')}</strong>
                   <//>
                 </td>
               </tr>
               <tr>
                 <td class="py-2 pr-3 text-slate-400">
-                  <${Tip} text=${TOOLTIPS.margin_floors}><span>Margin Floors</span><//>
+                  <${Tip} text=${TOOLTIPS.margin_floor}><span>Min Margin Floor</span><//>
                 </td>
-                <td class="py-2 px-3">min ${pct(hld.min_margin)} / live ${pct(hld.live_min_margin)} / cancel ${pct(hld.cancel_floor)}</td>
-                <td class="py-2 px-3">min ${pct(tac.min_margin)} / live ${pct(tac.live_min_margin)} / cancel ${pct(tac.cancel_floor)}</td>
-                <td class="py-2 pl-3">min ${pct(eg.min_margin)} / live ${pct(eg.live_min_margin)} / cancel ${pct(eg.cancel_floor)}</td>
+                <td class="py-2 px-3">min ${pct(hld.min_margin)}</td>
+                <td class="py-2 px-3">min ${pct(tac.min_margin)}</td>
+                <td class="py-2 pl-3">min ${pct(eg.min_margin)}</td>
               </tr>
               <tr>
                 <td class="py-2 pr-3 text-slate-400">
@@ -259,9 +254,9 @@ export function GuideTab({ deskMetrics, deskProfiles, v3Globals, gateSeparators 
                 <td class="py-2 pr-3 text-slate-400">
                   <${Tip} text=${TOOLTIPS.pricing_anchors}><span>Pricing Anchors</span><//>
                 </td>
-                <td class="py-2 px-3">180d × ${num(hldPricing.sell_vwap180_mult, 2)} · ask≤${num(hldPricing.max_live_ask_vwap180_ratio, 2)}×</td>
+                <td class="py-2 px-3">180d × ${num(hldPricing.sell_vwap180_mult, 2)} · p20×${num(hldV3.hold_buy_p20_ratio, 2)}</td>
                 <td class="py-2 px-3">30d × ${num(tacPricing.sell_vwap30_mult, 3)} · p20≥${num(tacV3.p20_min_ratio, 2)}</td>
-                <td class="py-2 pl-3">30d × ${num(egPricing.sell_vwap30_mult, 3)} · cap ${num(egPricing.sell_vwap30_cap_mult, 3)}×</td>
+                <td class="py-2 pl-3">30d × ${num(egPricing.sell_vwap30_mult, 3)} · ask≤${num(egV3.evergreen_max_ask_overshoot, 2)}×</td>
               </tr>
             </tbody>
           </table>
@@ -277,24 +272,24 @@ export function GuideTab({ deskMetrics, deskProfiles, v3Globals, gateSeparators 
           <h3 class="text-lg font-bold text-white">Evergreen Desk (Core Turnover)</h3>
           <div class="flex flex-wrap gap-1.5">
             ${renderSeparatorBadge(
-              primaryGate('evergreen', `Turnover ≥ ${num(eg.min_turnover_m, 0)}M`),
+              primaryGate('evergreen', 'MANUFACTURED'),
               'bg-cyan-950/70 border-cyan-700 text-eveCyan',
-              TOOLTIPS.min_turnover_m
+              TOOLTIPS.evergreen_archetype
             )}
             ${renderSeparatorBadge(
               `Floor ${pct(eg.min_margin)}`,
               'bg-slate-900 border-slate-700 text-slate-200',
-              TOOLTIPS.margin_floors
+              TOOLTIPS.margin_floor
             )}
           </div>
           <div class="border-t border-slate-800 pt-3 space-y-1.5 text-xs font-mono">
             <div class="flex justify-between text-slate-400">
-              <${Tip} text=${TOOLTIPS.margin_floors}><span>Margin (Min/Live/Cancel):</span><//>
-              <span class="text-eveCyan font-semibold">${pct(eg.min_margin)} / ${pct(eg.live_min_margin)} / ${pct(eg.cancel_floor)}</span>
+              <${Tip} text=${TOOLTIPS.margin_floor}><span>Min Margin:</span><//>
+              <span class="text-eveCyan font-semibold">${pct(eg.min_margin)}</span>
             </div>
             <div class="flex justify-between text-slate-400">
-              <${Tip} text=${TOOLTIPS.spread_turn_vol}><span>Spread / Turn / Vol:</span><//>
-              <span class="text-slate-200">≥${pct(eg.min_spread_pct)} · ≥${num(eg.min_turnover_m, 0)}M · ≥${num(eg.min_daily_vol, 0)}/d</span>
+              <${Tip} text=${TOOLTIPS.evergreen_archetype}><span>Supply / Price Band:</span><//>
+              <span class="text-slate-200">MFG · ${num(eg.min_price_m, 0)}–${num(eg.max_price_m, 0)}M</span>
             </div>
             <div class="flex justify-between text-slate-400">
               <${Tip} text=${TOOLTIPS.line_cap_vol}><span>Line Bounds / Vol:</span><//>
@@ -303,8 +298,8 @@ export function GuideTab({ deskMetrics, deskProfiles, v3Globals, gateSeparators 
               </span>
             </div>
             <div class="flex justify-between text-slate-400">
-              <${Tip} text=${TOOLTIPS.hold_tp_sell}><span>Hold / TP / Sell×30d:</span><//>
-              <span class="text-slate-200">${eg.max_hold_days ?? '—'}d · TP ${pct(eg.take_profit_roi)} · ×${num(egPricing.sell_vwap30_mult, 3)}</span>
+              <${Tip} text=${TOOLTIPS.pricing_anchors}><span>Sell×30d:</span><//>
+              <span class="text-slate-200">×${num(egPricing.sell_vwap30_mult, 3)}</span>
             </div>
             <div class="flex justify-between text-slate-400">
               <${Tip} text=${TOOLTIPS.v3_cv_fade}><span>V3 CV / Fade:</span><//>
@@ -321,32 +316,32 @@ export function GuideTab({ deskMetrics, deskProfiles, v3Globals, gateSeparators 
           <h3 class="text-lg font-bold text-white">Tactical Desk (Asymmetric Alpha)</h3>
           <div class="flex flex-wrap gap-1.5">
             ${renderSeparatorBadge(
-              primaryGate('tactical', `Dump ≥ ${pct(tac.min_dump_freq_pct)}`),
+              primaryGate('tactical', 'LP / RNG'),
               'bg-purple-950/70 border-purple-700 text-purple-300',
-              TOOLTIPS.min_dump_freq_pct
+              TOOLTIPS.tactical_archetype
             )}
             ${renderSeparatorBadge(
-              `Swing ≥ ${pct(tacSel.swing_amp_min_pct)}`,
+              `Floor ${pct(tac.min_margin)}`,
               'bg-slate-900 border-slate-700 text-slate-200',
-              TOOLTIPS.pricing_anchors
+              TOOLTIPS.margin_floor
             )}
           </div>
           <div class="border-t border-slate-800 pt-3 space-y-1.5 text-xs font-mono">
             <div class="flex justify-between text-slate-400">
-              <${Tip} text=${TOOLTIPS.margin_floors}><span>Margin (Min/Live/Cancel):</span><//>
-              <span class="text-purple-400 font-semibold">${pct(tac.min_margin)} / ${pct(tac.live_min_margin)} / ${pct(tac.cancel_floor)}</span>
+              <${Tip} text=${TOOLTIPS.margin_floor}><span>Min Margin:</span><//>
+              <span class="text-purple-400 font-semibold">${pct(tac.min_margin)}</span>
             </div>
             <div class="flex justify-between text-slate-400">
-              <${Tip} text=${TOOLTIPS.spread_turn_vol}><span>Spread / Dump / Turn:</span><//>
-              <span class="text-slate-200">≥${pct(tac.min_spread_pct)} · ≥${pct(tac.min_dump_freq_pct)} · ≥${num(tac.min_turnover_m, 0)}M</span>
+              <${Tip} text=${TOOLTIPS.tactical_archetype}><span>Supply / Price Band:</span><//>
+              <span class="text-slate-200">LP/RNG · ${num(tac.min_price_m, 0)}–${num(tac.max_price_m, 0)}M</span>
             </div>
             <div class="flex justify-between text-slate-400">
               <${Tip} text=${TOOLTIPS.line_cap_vol}><span>Line Cap & Vol Share:</span><//>
-              <span class="text-slate-200">${fmtISK(tac.max_line_cap)} · ≤${pct((tac.vol_pct ?? 0) * 100, 0)}</span>
+              <span class="text-slate-200">${fmtISK(tac.min_line_cap)}–${fmtISK(tac.max_line_cap)} · ≤${pct((tac.vol_pct ?? 0) * 100, 0)}</span>
             </div>
             <div class="flex justify-between text-slate-400">
-              <${Tip} text=${TOOLTIPS.hold_tp_sell}><span>Hold / TP / Sell×30d:</span><//>
-              <span class="text-slate-200">${tac.max_hold_days ?? '—'}d · TP ${pct(tac.take_profit_roi)}@${tac.take_profit_days ?? '—'}d · ×${num(tacPricing.sell_vwap30_mult, 3)}</span>
+              <${Tip} text=${TOOLTIPS.pricing_anchors}><span>Sell×30d:</span><//>
+              <span class="text-slate-200">×${num(tacPricing.sell_vwap30_mult, 3)}</span>
             </div>
             <div class="flex justify-between text-slate-400">
               <${Tip} text=${TOOLTIPS.v3_p20_disc}><span>V3 p20 / Disc:</span><//>
@@ -370,29 +365,29 @@ export function GuideTab({ deskMetrics, deskProfiles, v3Globals, gateSeparators 
             ${renderSeparatorBadge(
               `Floor ${pct(hld.min_margin)}`,
               'bg-slate-900 border-slate-700 text-slate-200',
-              TOOLTIPS.margin_floors
+              TOOLTIPS.margin_floor
             )}
           </div>
           <div class="border-t border-slate-800 pt-3 space-y-1.5 text-xs font-mono">
             <div class="flex justify-between text-slate-400">
-              <${Tip} text=${TOOLTIPS.margin_floors}><span>Margin (Min/Live/Cancel):</span><//>
-              <span class="text-eveAmber font-semibold">${pct(hld.min_margin)} / ${pct(hld.live_min_margin)} / ${pct(hld.cancel_floor)}</span>
+              <${Tip} text=${TOOLTIPS.margin_floor}><span>Min Margin:</span><//>
+              <span class="text-eveAmber font-semibold">${pct(hld.min_margin)}</span>
             </div>
             <div class="flex justify-between text-slate-400">
-              <${Tip} text=${TOOLTIPS.max_vwap_ratio_180d}><span>180d / Hist / Turn:</span><//>
-              <span class="text-slate-200">≤${num(hld.max_vwap_ratio_180d, 2)} · ≥${hld.min_history_days ?? '—'}d · ≥${num(hld.min_turnover_m, 0)}M</span>
+              <${Tip} text=${TOOLTIPS.max_vwap_ratio_180d}><span>180d / Price Band:</span><//>
+              <span class="text-slate-200">≤${num(hld.max_vwap_ratio_180d, 2)} · ${num(hld.min_price_m, 0)}–${num(hld.max_price_m, 0)}M</span>
             </div>
             <div class="flex justify-between text-slate-400">
               <${Tip} text=${TOOLTIPS.line_cap_vol}><span>Line Cap & Vol Share:</span><//>
-              <span class="text-slate-200">${fmtISK(hld.max_line_cap)} · ≤${pct((hld.vol_pct ?? 0) * 100, 0)}</span>
+              <span class="text-slate-200">${fmtISK(hld.min_line_cap)}–${fmtISK(hld.max_line_cap)} · ≤${pct((hld.vol_pct ?? 0) * 100, 0)}</span>
             </div>
             <div class="flex justify-between text-slate-400">
-              <${Tip} text=${TOOLTIPS.hold_tp_sell}><span>Hold / TP / Sell×180d:</span><//>
-              <span class="text-slate-200">${hld.max_hold_days ?? '—'}d · TP ${pct(hld.take_profit_roi)}@${hld.take_profit_days ?? '—'}d · ×${num(hldPricing.sell_vwap180_mult, 2)}</span>
+              <${Tip} text=${TOOLTIPS.pricing_anchors}><span>Sell×180d:</span><//>
+              <span class="text-slate-200">×${num(hldPricing.sell_vwap180_mult, 2)}</span>
             </div>
             <div class="flex justify-between text-slate-400">
-              <${Tip} text=${TOOLTIPS.v3_dip_ask}><span>V3 Dip / Ask Guard:</span><//>
-              <span class="text-slate-200">p20×${num(hldV3.hold_buy_p20_ratio, 2)} · ask≤${num(hldPricing.max_live_ask_vwap180_ratio, 2)}×180d</span>
+              <${Tip} text=${TOOLTIPS.v3_dip_ask}><span>V3 Dip Guard:</span><//>
+              <span class="text-slate-200">p20×${num(hldV3.hold_buy_p20_ratio, 2)}</span>
             </div>
           </div>
         </div>

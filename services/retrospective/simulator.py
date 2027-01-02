@@ -410,7 +410,7 @@ def _simulate_waterfall_checkpoint(
                 remaining_budget=remaining,
             )
 
-            is_compressed = (nominal_margin >= cfg.sticky_margin_floor) and (live_exec_margin < cfg.live_min_margin)
+            is_compressed = (nominal_margin >= cfg.cancel_floor) and (live_exec_margin < cfg.live_min_margin)
             if is_compressed:
                 existing_qty = max(buy_rem, sell_rem + held_qty)
                 legacy_qty = max(1, existing_qty) if is_sticky else max(1, int(row["daily_vol_30d"] * cfg.vol_pct))
@@ -510,7 +510,7 @@ def _simulate_waterfall_checkpoint(
                 next_assets[tid] = sim["unsold_qty"]
                 next_prior[tid] = desk
 
-            min_target_roi = cfg.take_profit_roi if cfg.take_profit_roi > 0 else cfg.sticky_margin_floor
+            min_target_roi = cfg.take_profit_roi if cfg.take_profit_roi > 0 else cfg.cancel_floor
             all_lines.append({
                 "checkpoint": str(as_of_date),
                 "desk": desk,

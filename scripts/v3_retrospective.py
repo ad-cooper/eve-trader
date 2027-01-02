@@ -287,60 +287,6 @@ def score_desk_trades(df_desk_trades: pd.DataFrame, *, deduplicate: bool = True)
     }
 
 
-def build_desk_param_grid(
-    desk: str,
-    base_profiles: dict[str, DeskProfile] = DESK_PROFILES,
-) -> dict[str, list]:
-    """Builds a bounded search grid anchored on the desk's current profile & v3 values."""
-    cfg = base_profiles[desk]
-    p = cfg.pricing
-    v3 = cfg.v3
-
-    def _around_float(val: float, mults: tuple[float, ...], low: float, high: float) -> list[float]:
-        vals = {round(max(low, min(high, float(val) * m)), 4) for m in (1.0, *mults)}
-        return sorted(vals)
-
-    def _around_int(val: int, deltas: tuple[int, ...], low: int) -> list[int]:
-        vals = {max(low, int(val) + d) for d in (0, *deltas)}
-        return sorted(vals)
-
-    if desk == "hold":
-        grid: dict[str, list] = {
-            "min_margin": _around_float(cfg.min_margin, (0.8, 1.2), 5.0, 50.0),
-            "max_vwap_ratio_180d": _around_float(cfg.max_vwap_ratio_180d or 0.90, (0.95, 1.05), 0.70, 1.05),
-            "take_profit_days": _around_int(cfg.take_profit_days, (-1, 2), 0),
-            "take_profit_roi": _around_float(cfg.take_profit_roi, (0.75, 1.5), 1.0, 30.0),
-            "v3.hold_buy_p20_ratio": _around_float(v3.hold_buy_p20_ratio, (0.95, 1.04), 0.80, 1.02),
-            "v3.margin_gate_factor": _around_float(v3.margin_gate_factor, (0.92, 1.05), 0.75, 1.05),
-        }
-        if p and p.sell_vwap180_mult is not None:
-            grid["pricing.sell_vwap180_mult"] = _around_float(p.sell_vwap180_mult, (0.96, 1.04), 0.80, 1.15)
-        return grid
-
-    if desk == "tactical":
-        grid = {
-            "min_spread_pct": _around_float(cfg.min_spread_pct, (0.8, 1.2), 3.0, 35.0),
-            "min_dump_freq_pct": _around_float(cfg.min_dump_freq_pct, (0.8, 1.3), 0.0, 70.0),
-            "take_profit_days": _around_int(cfg.take_profit_days, (-1, 1), 0),
-            "take_profit_roi": _around_float(cfg.take_profit_roi, (0.8, 1.3), 1.0, 20.0),
-            "v3.p20_min_ratio": _around_float(v3.p20_min_ratio, (0.95, 1.05), 0.70, 0.95),
-            "v3.buy_discount_ratio": _around_float(v3.buy_discount_ratio, (0.95, 1.04), 0.75, 0.96),
-            "v3.loss_guard_crash_ratio_7_30": _around_float(v3.loss_guard_crash_ratio_7_30, (0.95, 1.04), 0.75, 0.96),
-        }
-        if p and p.sell_vwap30_mult is not None:
-            grid["pricing.sell_vwap30_mult"] = _around_float(p.sell_vwap30_mult, (0.985, 1.025), 0.98, 1.20)
-        return grid
-
-    grid = {
-        "min_spread_pct": _around_float(cfg.min_spread_pct, (0.8, 1.2), 3.0, 35.0),
-        "min_turnover_m": _around_float(cfg.min_turnover_m, (0.7, 1.4), 5.0, 250.0),
-        "max_hold_days": _around_int(cfg.max_hold_days, (-1, 2), 1),
-        "v3.evergreen_cv_14d_threshold": _around_float(v3.evergreen_cv_14d_threshold, (0.8, 1.25), 0.08, 0.35),
-    }
-    if p and p.sell_vwap30_mult is not None:
-        grid["pricing.sell_vwap30_mult"] = _around_float(p.sell_vwap30_mult, (0.99, 1.015), 0.99, 1.15)
-    return grid
-
 def summarize_replay_statuses(trades: list[dict]) -> dict[str, float | int]:
     """Splits replay P&L into closed trades, TIME_STOP exits, and late-window OPEN_MTM positions."""
     closed_trades = [t for t in trades if t.get("status") != "OPEN_MTM"]
@@ -632,10 +578,10 @@ def diagnose_rejection_reason_v3(
     p_180d = float(row.get("price_m_180d") or 0.0)
 
     if desk_name == "evergreen":
-        if not (s_class == "MANUFACTURED" or turnover_m >= scfg.turnover_archetype_floor_m):
+        if not s_class == "MANUFACTURED":
             return "V3_ARCHETYPE_FILTERED"
     elif desk_name == "tactical":
-        if not (s_class in ("LP_FACTION", "FARMED_RNG") or dump_freq >= scfg.non_archetype_min_dump_freq_pct):
+        if not s_class in ("LP_FACTION", "FARMED_RNG"):
             return "V3_ARCHETYPE_FILTERED"
     else:
         if not s_class in ("FARMED_RNG"):
@@ -971,7 +917,7 @@ def optimize_desks_loop_v3(
     timing_acc: dict[str, float] = {"waterfall": 0.0, "sim": 0.0, "score": 0.0}
 
     for desk in target_desks:
-        grid = grids.get(desk, {}) if grids else build_desk_param_grid(desk, active_profiles)
+        grid = (grids or {}).get(desk, {})
 
         base_trades, _ = evaluate_profiles_v3(
             snapshots, budget, active_profiles,
